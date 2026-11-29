@@ -43,6 +43,14 @@ Deno.test("PWA icons are served as cacheable PNGs and unknown paths fall through
   assertEquals(icon.headers.get("cache-control"), "public, max-age=86400");
   assertEquals((await icon.arrayBuffer()).byteLength > 0, true);
   assertEquals(servePwaAsset("/not-a-pwa-asset", assets), null);
+  // iPhone uses this one: full-bleed, since iOS rounds the corners itself.
+  const apple = servePwaAsset("/icons/apple-touch-icon.png", assets);
+  assertEquals(apple?.headers.get("content-type"), "image/png");
+  const html = await Deno.readTextFile(new URL("../../../web/index.html", import.meta.url));
+  assertStringIncludes(
+    html,
+    'rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png',
+  );
 });
 
 Deno.test("web shell exposes install/update controls and registers the service worker", async () => {

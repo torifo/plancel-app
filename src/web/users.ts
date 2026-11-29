@@ -118,6 +118,9 @@ const GCAL = "gcal_map";
 const DIRTY = "gcal_dirty";
 const SHARED_IN = "shared_in";
 const RESV_MEMBERS = "resv_members";
+// Trip shares (mirrors trip-share.ts GROUP/MEMBER).
+const TRIP_SHARE = "trip_share";
+const TRIP_MEMBER = "trip_member";
 // Reservation store layout (mirrors store.ts NS/RESV) — kept local so this
 // module stays free of a store.ts import.
 const WEB_NS = "web";
@@ -773,9 +776,34 @@ export async function deleteAccount(
     await kv.delete([SHARED_IN, memberId, userId, resvId]);
   }
 
+  // 1.6 trip shares (trip-share.ts): leave the trips this user was invited to,
+  // and drop the member rows of the trips this user shared.
+  for await (const e of kv.list({ prefix: [TRIP_MEMBER, userId] })) {
+    const [, , ownerId, fold] = e.key as [string, string, string, string];
+    const g = (await kv.get<{ members?: { userId: string }[] }>([TRIP_SHARE, ownerId, fold])).value;
+    if (g === null || !Array.isArray(g.members)) continue;
+    const members = g.members.filter((m) => m.userId !== userId);
+    if (members.length === 0) await kv.delete([TRIP_SHARE, ownerId, fold]);
+    else await kv.set([TRIP_SHARE, ownerId, fold], { ...g, members });
+  }
+  for await (
+    const e of kv.list<{ members?: { userId: string }[] }>({ prefix: [TRIP_SHARE, userId] })
+  ) {
+    for (const m of Array.isArray(e.value.members) ? e.value.members : []) {
+      await kv.delete([TRIP_MEMBER, m.userId, userId, e.key[2] as string]);
+    }
+  }
+
   // 2. per-user prefixes (a prefix no code writes lists as empty — safe).
   for (
-    const prefix of [[GCAL, userId], [DIRTY, userId], [SHARED_IN, userId], [RESV_MEMBERS, userId]]
+    const prefix of [
+      [GCAL, userId],
+      [DIRTY, userId],
+      [SHARED_IN, userId],
+      [RESV_MEMBERS, userId],
+      [TRIP_SHARE, userId],
+      [TRIP_MEMBER, userId],
+    ]
   ) {
     for await (const e of kv.list({ prefix })) {
       await kv.delete(e.key);

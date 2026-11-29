@@ -51,6 +51,7 @@ export interface ApiReservation {
   people?: number | null;
   ref?: string | null;
   fare?: string | null;
+  opensAt?: string | null;
   suggestion?: { action: "cancel" | "confirm"; byName: string; at: string } | null;
   policy: WebPolicy;
   status: WebStatus;
@@ -92,6 +93,8 @@ export interface ModelReservation {
   ref: string | null;
   /** The fare it was bought on (運賃), or null. */
   fare: string | null;
+  /** When booking opens (+09:00), for one not booked yet; null when not said. */
+  opensAt: string | null;
   /** A member's open proposal to the owner (cancel / confirm), or null. */
   suggestion: { action: "cancel" | "confirm"; by: string; at: string } | null;
   /** What is still unsettled about this reservation, in words to relay. Empty when nothing is. */
@@ -203,7 +206,7 @@ function timeUnknown(r: ApiReservation): boolean {
  * asked 「まだ決まっていないことは？」. Nothing here is an error; each line is
  * something the family has not found out or done yet.
  */
-function needsCheck(r: ApiReservation, booked: boolean): string[] {
+function needsCheck(r: ApiReservation, booked: boolean, nowMs: number): string[] {
   if (r.status === "cancelled") return [];
   const out: string[] = [];
   if (r.status === "to_cancel" && booked) {
@@ -216,6 +219,14 @@ function needsCheck(r: ApiReservation, booked: boolean): string[] {
     );
   }
   if (!booked) out.push("まだ予約していない");
+  const opens = !booked && r.opensAt != null ? toInstantOrNull(r.opensAt) : null;
+  if (opens !== null) {
+    out.push(
+      opens.epochMilliseconds > nowMs
+        ? `予約できるのは ${jstOfMs(opens.epochMilliseconds)} から`
+        : `予約の受付が始まっている（${jstOfMs(opens.epochMilliseconds)} から）`,
+    );
+  }
   if (r.timeTentative === true) out.push(timeUnknown(r) ? "時刻が未定" : "時刻が仮");
   // An unbooked idea has no policy to learn yet.
   if (booked && r.policy === "unknown") out.push("キャンセル規定が不明");
@@ -259,6 +270,8 @@ export interface TripSummary {
     service: string;
     kind: string | null;
     startsAt: string;
+    /** When booking opens (+09:00), or null. */
+    opensAt: string | null;
     owner: string | null;
   }[];
 }
@@ -313,6 +326,7 @@ export function summarizeTrips(
           service: r.service,
           kind: r.kind ?? null,
           startsAt: Number.isFinite(at) ? jstOfMs(at) : r.startsAt,
+          opensAt: r.opensAt == null ? null : jst(r.opensAt),
           owner: r.shared?.ownerDisplayName ?? null,
         })),
     };
@@ -524,10 +538,11 @@ export function presentReservation(r: ApiReservation, nowMs: number): ModelReser
     people: r.people ?? null,
     ref: r.ref ?? null,
     fare: r.fare ?? null,
+    opensAt: booked || r.opensAt == null ? null : jst(r.opensAt),
     suggestion: r.suggestion
       ? { action: r.suggestion.action, by: r.suggestion.byName, at: jst(r.suggestion.at) }
       : null,
-    needsCheck: needsCheck(r, booked),
+    needsCheck: needsCheck(r, booked, nowMs),
     policy: r.policy,
     policyText: describePolicy(r.policy),
     freeUntil: deadline === null ? null : jstOfMs(deadline),

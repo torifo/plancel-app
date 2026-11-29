@@ -126,6 +126,8 @@ export const webReservationSchema = z.object({
    * fare fills the cancellation policy when none is given (./fares.ts).
    */
   fare: z.string().nullable().default(null),
+  /** When booking opens (タイムズカーは2週間前の同時刻から, a car park from 0:00 on a set day); only for one not booked yet. */
+  opensAt: z.string().nullable().default(null),
   /**
    * A member's proposal to the owner — cancel it, or confirm it (owner
    * 2026-11-13: how to recommend cancelling a booking someone invited you to).
@@ -203,6 +205,7 @@ export const webCreateSchema = z.object({
   people: z.number().int().min(1).max(99).nullable().default(null),
   ref: refSchema.default(null),
   fare: refSchema.default(null),
+  opensAt: readableInstantSchema.nullable().default(null),
   policy: webPolicySchema.default("unknown"),
   confirmed: z.boolean().default(false),
 });
@@ -227,6 +230,7 @@ export const webPatchSchema = z.object({
   ref: refSchema.optional(),
   fare: refSchema.optional(),
   rank: z.number().int().min(1).max(99).nullable().optional(),
+  opensAt: readableInstantSchema.nullable().optional(),
   policy: webPolicySchema.optional(),
 });
 
@@ -380,7 +384,8 @@ type OptionalCreateField =
   | "bookedBy"
   | "people"
   | "ref"
-  | "fare";
+  | "fare"
+  | "opensAt";
 
 export async function createReservation(
   kv: Deno.Kv,
@@ -436,6 +441,7 @@ export async function createReservationWithEffects(
     ref: input.ref ?? null,
     // A known fare is kept under its one name, however it was typed.
     fare: findFare(input.fare)?.label ?? input.fare ?? null,
+    opensAt: normalizeInstant(input.opensAt ?? null),
     rank: null,
     suggestion: null,
     policy,
@@ -509,6 +515,7 @@ export async function patchReservation(
     ...(patch.people !== undefined ? { people: patch.people } : {}),
     ...(patch.ref !== undefined ? { ref: patch.ref } : {}),
     ...(patch.fare !== undefined ? { fare: findFare(patch.fare)?.label ?? patch.fare } : {}),
+    ...(patch.opensAt !== undefined ? { opensAt: normalizeInstant(patch.opensAt) } : {}),
     updated_at: ids.nowIso(),
     updated_by: actor,
   };

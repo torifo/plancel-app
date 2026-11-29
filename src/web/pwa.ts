@@ -10,13 +10,16 @@ export type PwaAssets = ReadonlyMap<string, PwaAsset>;
 /** Loads the fixed PWA shell once at process startup. */
 export async function loadPwaAssets(): Promise<PwaAssets> {
   const root = new URL("../../web/", import.meta.url);
-  const [manifest, serviceWorker, icon192, icon512, iconMaskable512] = await Promise.all([
-    Deno.readTextFile(new URL("manifest.webmanifest", root)),
-    Deno.readTextFile(new URL("sw.js", root)),
-    Deno.readFile(new URL("icons/icon-192.png", root)),
-    Deno.readFile(new URL("icons/icon-512.png", root)),
-    Deno.readFile(new URL("icons/icon-maskable-512.png", root)),
-  ]);
+  const [manifest, serviceWorker, icon192, icon512, iconMaskable512, appleTouch] = await Promise
+    .all([
+      Deno.readTextFile(new URL("manifest.webmanifest", root)),
+      Deno.readTextFile(new URL("sw.js", root)),
+      Deno.readFile(new URL("icons/icon-192.png", root)),
+      Deno.readFile(new URL("icons/icon-512.png", root)),
+      Deno.readFile(new URL("icons/icon-maskable-512.png", root)),
+      // iPhone のホーム画面用: 角まで塗った正方形（角丸と縁は iOS が付ける）。
+      Deno.readFile(new URL("icons/apple-touch-icon.png", root)),
+    ]);
 
   return new Map([
     [
@@ -56,6 +59,14 @@ export async function loadPwaAssets(): Promise<PwaAssets> {
       "/icons/icon-maskable-512.png",
       {
         body: iconMaskable512,
+        contentType: "image/png",
+        cacheControl: "public, max-age=86400",
+      },
+    ],
+    [
+      "/icons/apple-touch-icon.png",
+      {
+        body: appleTouch,
         contentType: "image/png",
         cacheControl: "public, max-age=86400",
       },

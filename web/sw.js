@@ -1,4 +1,4 @@
-const CACHE_VERSION = "plancel-shell-v2";
+const CACHE_VERSION = "plancel-shell-v3";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -6,6 +6,7 @@ const APP_SHELL = [
   "/icons/icon-192.png?v=2",
   "/icons/icon-512.png?v=2",
   "/icons/icon-maskable-512.png?v=2",
+  "/icons/apple-touch-icon.png?v=3",
 ];
 
 self.addEventListener("install", (event) => {

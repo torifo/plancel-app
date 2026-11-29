@@ -65,11 +65,14 @@ Deno.test("web-api MCP tools call the reservation API with the personal token", 
       "restore_reservation",
       "save_policy_template",
       "set_member_role",
+      "set_trip_member_role",
       "set_trip_people",
       "share_reservation",
+      "share_trip",
       "suggest_to_owner",
       "unpair_plancel",
       "unshare_reservation",
+      "unshare_trip",
       "update_reservation",
     ]);
 
@@ -798,5 +801,34 @@ Deno.test("web-api MCP: a note over 200 characters is refused with what to do in
     assertEquals(res.isError, true);
     assertStringIncludes(JSON.stringify(res.content), "メモは200字まで");
     assertEquals(calls.length, 0);
+  });
+});
+
+Deno.test("web-api MCP tools share a whole trip", async () => {
+  const { calls, fetchFn } = fakeApi();
+  await withClient(fetchFn, async (client) => {
+    await client.callTool({
+      name: "share_trip",
+      arguments: { trip: "12月 別府旅行", q: "fam", role: "editor" },
+    });
+    await client.callTool({
+      name: "set_trip_member_role",
+      arguments: { trip: "12月 別府旅行", userId: "U9", role: "viewer" },
+    });
+    await client.callTool({
+      name: "unshare_trip",
+      arguments: { trip: "12月 別府旅行", userId: "me" },
+    });
+
+    const path =
+      "https://plancel.test/api/trips/12%E6%9C%88%20%E5%88%A5%E5%BA%9C%E6%97%85%E8%A1%8C";
+    assertEquals(calls[0]?.method, "POST");
+    assertEquals(calls[0]?.url, `${path}/members`);
+    assertEquals(calls[0]?.body, { q: "fam", role: "editor" });
+    assertEquals(calls[1]?.method, "PATCH");
+    assertEquals(calls[1]?.url, `${path}/members/U9`);
+    assertEquals(calls[1]?.body, { role: "viewer" });
+    assertEquals(calls[2]?.method, "DELETE");
+    assertEquals(calls[2]?.url, `${path}/members/me`);
   });
 });

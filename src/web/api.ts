@@ -34,6 +34,8 @@
  * Policy templates (施設の既定規定, see policy-template.ts) — private to
  * the acting ledger, no calendar side effects, so no `mutated()` hook:
  *   PUT    /api/trips/<name>                  {people} how many go (null clears)
+ *   GET|POST /api/trips/<name>/members {q,role?}  the trip share (trip-share.ts)
+ *   PATCH|DELETE /api/trips/<name>/members/(me|:userId)
  *   GET    /api/fare-presets                          fares with known rules
  *   GET    /api/policy-templates                       list
  *   PUT    /api/policy-templates/<facility>   {policy} save/overwrite
@@ -71,7 +73,18 @@ import {
   WebTransitionError,
 } from "./store.ts";
 import { getUser, type WebUser } from "./users.ts";
-import { listTrips, setTripPeople } from "./trips.ts";
+import { listTrips } from "./trips.ts";
+import {
+  findTripShare,
+  hasTrip,
+  inviteToTrip,
+  listTripShareViews,
+  removeFromTrip,
+  setSharedTripPeople,
+  setTripRole,
+  shareIfInTrip,
+  tripShareView,
+} from "./trip-share.ts";
 import { FARE_PRESETS, farePolicy, findFare } from "./fares.ts";
 import {
   addMember,
@@ -316,10 +329,9 @@ export async function handleWebApi(
 
   // Trips: PUT /api/trips/:name {people} — how many people go (null clears).
   // Listed with the reservations (GET /api/reservations → `trips`).
+  // /api/trips/:name/members[/(me|:userId)] — the trip share (trip-share.ts).
   if (parts[1] === "trips") {
-    if (parts.length !== 3 || req.method !== "PUT") {
-      return json({ error: "method not allowed" }, 405);
-    }
+    if (parts.length < 3 || parts.length > 5) return json({ error: "not found" }, 404);
     let name: string;
     try {
       name = decodeURIComponent(parts[2]!).trim();
@@ -329,10 +341,24 @@ export async function handleWebApi(
     if (name === "" || name.length > 60) {
       return json({ error: "invalid", message: "旅行名は1〜60文字" }, 400);
     }
-    const parsed = tripPeopleSchema.safeParse(await readJson(req));
-    if (!parsed.success) return json({ error: "invalid", issues: parsed.error.issues }, 400);
-    const trip = await setTripPeople(kv, token, name, parsed.data.people, ids.nowIso());
-    return json({ trip: trip ?? { name, people: null } });
+    if (parts.length === 3) {
+      if (req.method !== "PUT") return json({ error: "method not allowed" }, 405);
+      const parsed = tripPeopleSchema.safeParse(await readJson(req));
+      if (!parsed.success) return json({ error: "invalid", issues: parsed.error.issues }, 400);
+      const trip = await setSharedTripPeople(
+        kv,
+        owner,
+        token,
+        name,
+        parsed.data.people,
+        ids.nowIso(),
+      );
+      return json({ trip: trip ?? { name, people: null } });
+    }
+    if (parts[3] !== "members") return json({ error: "not found" }, 404);
+    // Sharing needs a logged-in user acting on their own ledger, as for reservations.
+    if (owner === null) return json({ error: "forbidden" }, 403);
+    return await handleTripMembers(kv, req, ids, owner, name, parts[4]);
   }
 
   if (parts[1] === "policy-templates") {
@@ -375,6 +401,7 @@ export async function handleWebApi(
         return json({
           reservations: [...own.map(withSuggestion), ...shared],
           trips: await listTrips(kv, token),
+          tripShares: await listTripShareViews(kv, owner.id),
         });
       }
       return json({ reservations: own.map(withSuggestion), trips: await listTrips(kv, token) });
@@ -394,6 +421,7 @@ export async function handleWebApi(
       }
       const r = outcome.reservation;
       mutated(r.id);
+      if (owner !== null) await shareIfInTrip(kv, owner, r.trip, ids);
       // Where the policy came from, and a nudge when nobody knows it. The MCP
       // relays this JSON to the model verbatim, so the hint is the cue for it
       // to ask the user instead of leaving the deadline unwatched (issue #4).
@@ -832,6 +860,8 @@ export async function handleWebApi(
       }
       if (r === null) return json({ error: "not found" }, 404);
       mutated(r.id, ledgerOwner);
+      const writer = ledgerOwner ?? owner;
+      if (parsed.data.trip != null && writer !== null) await shareIfInTrip(kv, writer, r.trip, ids);
       return json({
         reservation: r,
         ...(parsed.data.startsAt !== undefined ? pastStartWarning(r, ids) : {}),
@@ -850,6 +880,83 @@ export async function handleWebApi(
   }
 
   return json({ error: "not found" }, 404);
+}
+
+/** `/api/trips/:name/members[/(me|:userId)]` — the trip share, for `user`'s own ledger. */
+async function handleTripMembers(
+  kv: Deno.Kv,
+  req: Request,
+  ids: WebIds,
+  user: WebUser,
+  name: string,
+  sub: string | undefined,
+): Promise<Response> {
+  const share = await findTripShare(kv, user.id, name);
+  if (sub === undefined && req.method === "GET") {
+    return json({ share: share === null ? null : await tripShareView(kv, share, user.id) });
+  }
+  if (sub === undefined && req.method === "POST") {
+    const parsed = inviteSchema.safeParse(await readJson(req));
+    if (!parsed.success) return json({ error: "invalid", issues: parsed.error.issues }, 400);
+    if (share === null && !(await hasTrip(kv, user, name))) {
+      return json({ error: "trip_not_found", message: "この名前の旅行の予約がありません" }, 404);
+    }
+    const target = await lookupUser(kv, parsed.data.q);
+    if (target === null) return json({ error: "user_not_found" }, 404);
+    if (target.id === user.id) return json({ error: "cannot_share_with_self" }, 400);
+    const outcome = await inviteToTrip(kv, user, name, target, parsed.data.role, ids);
+    if (outcome.kind === "not_owner") {
+      const o = await getUser(kv, outcome.ownerUserId);
+      return json({
+        error: "forbidden",
+        reason: "not_trip_owner",
+        message:
+          `この旅行は ${o === null ? "共有ユーザー" : displayLabel(o)} さんが共有しています。` +
+          "招待はその人に頼んでください",
+      }, 403);
+    }
+    if (outcome.kind === "in_other_share") {
+      return json({
+        error: "conflict",
+        reason: "in_other_share",
+        message: "相手は同じ名前の旅行を別の人と共有しています",
+      }, 409);
+    }
+    return json({
+      ok: true,
+      shared: outcome.kind === "added" ? outcome.shared : 0,
+      share: await tripShareView(kv, outcome.share, user.id),
+    });
+  }
+  if (share === null) return json({ error: "not found" }, 404);
+  const isOwner = share.ownerUserId === user.id;
+  if (sub === "me" && req.method === "DELETE") {
+    if (isOwner) {
+      return json({
+        error: "invalid",
+        message: "共有した本人は抜けられません。相手を外してください",
+      }, 400);
+    }
+    await removeFromTrip(kv, share, user.id);
+    return json({ ok: true });
+  }
+  if (sub === undefined || sub === "me") return json({ error: "method not allowed" }, 405);
+  if (!isOwner) return json({ error: "forbidden", reason: "not_trip_owner" }, 403);
+  if (req.method === "PATCH") {
+    const parsed = roleSchema.safeParse(await readJson(req));
+    if (!parsed.success) return json({ error: "invalid", issues: parsed.error.issues }, 400);
+    if (!(await setTripRole(kv, share, sub, parsed.data.role))) {
+      return json({ error: "not found" }, 404);
+    }
+    const next = await findTripShare(kv, user.id, name);
+    return json({ share: next === null ? null : await tripShareView(kv, next, user.id) });
+  }
+  if (req.method === "DELETE") {
+    if (!(await removeFromTrip(kv, share, sub))) return json({ error: "not found" }, 404);
+    const next = await findTripShare(kv, user.id, name);
+    return json({ ok: true, share: next === null ? null : await tripShareView(kv, next, user.id) });
+  }
+  return json({ error: "method not allowed" }, 405);
 }
 
 /**

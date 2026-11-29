@@ -38,6 +38,7 @@ function row(over: Partial<WebReservation> = {}): WebReservation {
     ref: null,
     fare: null,
     suggestion: null,
+    opensAt: null,
     policy: "staged",
     status: "candidate",
     created_at: "2026-10-01T00:00:00.000Z",

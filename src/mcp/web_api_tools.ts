@@ -133,6 +133,10 @@ const SERVICE_DESC =
   "「タイムズカー 大分空港店」）。同じ日の行きと帰りは名前で分ける";
 const FROM_DESC = "出発地（交通）／借りる場所（車）。例「羽田」「博多駅」。任意";
 const TO_DESC = "到着地（交通）／返す場所（車）。到着時刻が分かれば endsAt に入れる。任意";
+const OPENS_AT_DESC =
+  "予約の受付が始まる日時（まだ予約していない booked: false のものだけ。任意）。例: タイムズカーは返却が2週間以内の" +
+  "ときだけ予約できるので、12/19 17:30 返却なら 2026-12-05T17:30:00+09:00。駐車場の「○日0時から予約受付」も同じ。" +
+  "入れると needsCheck と画面の「今日やること」に、いつから予約できるかが出る";
 const BOOKED_BY_DESC =
   "実際に予約を取った人（例「母」。ユーザー自身なら「自分」）。誰に確認やキャンセルを頼めばよいかが分かる。任意";
 
@@ -176,6 +180,7 @@ const createInput = z.object({
   people: z.number().int().min(1).max(99).nullable().default(null).describe(PEOPLE_DESC),
   ref: z.string().max(40).nullable().default(null).describe(REF_DESC),
   fare: z.string().max(40).nullable().default(null).describe(FARE_DESC),
+  opensAt: readableInstantSchema.nullable().default(null).describe(OPENS_AT_DESC),
   plan: z.string().nullable().default(null).describe(
     "プラン名（画面では「候補グループ」と呼ぶ）。同じ予定の候補（どちらにするか迷っている店・宿）を束ねる名前で、" +
       "同じプラン名の中で確定できるのは1件、1件確定すると残りは要キャンセルになる。宿の「夕朝食付きプラン」のような" +
@@ -226,6 +231,7 @@ const patchInput = z.object({
   ),
   startsAt: readableInstantSchema.optional().describe(STARTS_AT_DESC),
   endsAt: readableInstantSchema.nullable().optional().describe(ENDS_AT_DESC + "。null で消す"),
+  opensAt: readableInstantSchema.nullable().optional().describe(OPENS_AT_DESC + "。null で消す"),
   plan: z.string().nullable().optional().describe(
     "プラン名（画面では「候補グループ」。宿泊プランではない。null で外す）",
   ),
@@ -394,14 +400,21 @@ async function request(
 /** Every row of the ledger, or the stand-in reply when the API could not answer. */
 async function fetchLedger(
   cfg: WebApiConfig,
-): Promise<{ rows: ApiReservation[]; trips: TripMetaInput[] } | McpTextResult> {
+): Promise<
+  { rows: ApiReservation[]; trips: TripMetaInput[]; tripShares: unknown[] } | McpTextResult
+> {
   const r = await request(cfg, "GET", "/api/reservations");
   if (!("res" in r)) return r;
   if (!r.res.ok) return finish(cfg, r.res, r.text);
-  const body = parseJson(r.text) as { reservations?: ApiReservation[]; trips?: TripMetaInput[] };
+  const body = parseJson(r.text) as {
+    reservations?: ApiReservation[];
+    trips?: TripMetaInput[];
+    tripShares?: unknown[];
+  };
   return {
     rows: Array.isArray(body?.reservations) ? body.reservations : [],
     trips: Array.isArray(body?.trips) ? body.trips : [],
+    tripShares: Array.isArray(body?.tripShares) ? body.tripShares : [],
   };
 }
 
@@ -447,15 +460,19 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
       "にし、規定・金額も入れる。旅行でまだ取っていない予約（レンタカー・駐車場・店など）をユーザーが挙げたら、" +
       "trip を付けて confirmed: true・booked: false で登録すると toBook に並ぶ（日時は分かる範囲でよく、時刻が未定なら日付だけ）。" +
       "needsCheck は各予約でまだ決まっていない・確かめていないこと（要キャンセルの予約には「取り消しの連絡が要る」が出る）、trips は旅行ごとの日程と費用" +
-      "（confirmedYen＝確定の合計、expectedYen＝未確定を含む見込みの最大）",
+      "（confirmedYen＝確定の合計、expectedYen＝未確定を含む見込みの最大）。tripShares は旅行ごと共有している相手" +
+      "（share_trip。people の role: owner＝共有した人、editor／viewer）",
     inputSchema: listFilterSchema.passthrough(),
   }, async (args: unknown) => {
     const filter = listFilterSchema.safeParse(args ?? {});
     if (!filter.success) return invalidArgs(filter.error.issues);
     const ledger = await fetchLedger(cfg);
     if (!("rows" in ledger)) return ledger;
+    const list = presentList(ledger.rows, filter.data, nowMsOf(cfg), ledger.trips);
     return textResult(
-      JSON.stringify(presentList(ledger.rows, filter.data, nowMsOf(cfg), ledger.trips)),
+      JSON.stringify(
+        ledger.tripShares.length > 0 ? { ...list, tripShares: ledger.tripShares } : list,
+      ),
     );
   });
 
@@ -885,6 +902,69 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
       if (!parsed.success) return invalidArgs(parsed.error.issues);
       return callApi(cfg, "PUT", `/api/trips/${encodeURIComponent(parsed.data.trip)}`, {
         people: parsed.data.people,
+      });
+    },
+  );
+  const shareTripInput = z.object({
+    trip: z.string().min(1).max(60).describe("旅行名（予約の trip と同じ名前）"),
+    q: z.string().min(1).describe("相手のメールアドレスまたはユーザーID（完全一致）"),
+    role: memberRoleSchema.default("viewer").describe(ROLE_DESC),
+  });
+  server.registerTool(
+    "share_trip",
+    {
+      description:
+        "旅行を丸ごと相手と共有する。その旅行名の予約（これから足すものも）が全部相手の台帳に並び、相手が同じ旅行名で" +
+        "足した予約もこちらに並ぶ。旅行の人数もそろう。予約を1件ずつ share_reservation するより、家族旅行はこちら。" +
+        "応答の shared は今回新しく共有した予約の数",
+      inputSchema: shareTripInput.passthrough(),
+    }, // deno-lint-ignore no-explicit-any
+    (args: any) => {
+      const parsed = shareTripInput.safeParse(args ?? {});
+      if (!parsed.success) return invalidArgs(parsed.error.issues);
+      const { trip, ...body } = parsed.data;
+      return callApi(cfg, "POST", `/api/trips/${encodeURIComponent(trip)}/members`, body);
+    },
+  );
+  const tripMemberInput = z.object({
+    trip: z.string().min(1).max(60).describe("旅行名"),
+    userId: z.string().min(1).describe(
+      '外す相手の userId（list_reservations の tripShares にある）。自分が抜けるときは "me"',
+    ),
+  });
+  server.registerTool(
+    "unshare_trip",
+    {
+      description:
+        '旅行の共有から相手を外す（共有した人だけ）。userId に "me" を入れると、招待された旅行から自分が抜ける。' +
+        "その旅行の予約どうしの共有が外れる（予約自体は残る）",
+      inputSchema: tripMemberInput.passthrough(),
+    }, // deno-lint-ignore no-explicit-any
+    (args: any) => {
+      const parsed = tripMemberInput.safeParse(args ?? {});
+      if (!parsed.success) return invalidArgs(parsed.error.issues);
+      const { trip, userId } = parsed.data;
+      return callApi(cfg, "DELETE", `/api/trips/${encodeURIComponent(trip)}/members/${userId}`);
+    },
+  );
+  const tripRoleInput = z.object({
+    trip: z.string().min(1).max(60).describe("旅行名"),
+    userId: z.string().min(1).describe("相手の userId（list_reservations の tripShares にある）"),
+    role: memberRoleSchema.describe(ROLE_DESC),
+  });
+  server.registerTool(
+    "set_trip_member_role",
+    {
+      description:
+        "旅行の共有相手の権限を変える（viewer ⇄ editor。旅行の予約すべてに効く。共有した人だけ）",
+      inputSchema: tripRoleInput.passthrough(),
+    }, // deno-lint-ignore no-explicit-any
+    (args: any) => {
+      const parsed = tripRoleInput.safeParse(args ?? {});
+      if (!parsed.success) return invalidArgs(parsed.error.issues);
+      const { trip, userId, role } = parsed.data;
+      return callApi(cfg, "PATCH", `/api/trips/${encodeURIComponent(trip)}/members/${userId}`, {
+        role,
       });
     },
   );

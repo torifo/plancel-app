@@ -102,6 +102,7 @@ async function putResv(
     ref: null,
     fare: null,
     suggestion: null,
+    opensAt: null,
     policy,
     status,
     created_at: iso(NOW),
