@@ -77,6 +77,13 @@ import {
 import { getUser, type WebUser } from "./users.ts";
 import { listTrips } from "./trips.ts";
 import {
+  clearTodoOff,
+  listTodoOff,
+  setTodoOff,
+  todoKeySchema,
+  todoOffInputSchema,
+} from "./todo-off.ts";
+import {
   findTripShare,
   hasTrip,
   inviteToTrip,
@@ -127,7 +134,8 @@ const memberView = (u: WebUser, role: MemberRole) => ({
 export function isApiPath(pathname: string): boolean {
   return pathname === "/api/reservations" || pathname.startsWith("/api/reservations/") ||
     pathname === "/api/policy-templates" || pathname.startsWith("/api/policy-templates/") ||
-    pathname.startsWith("/api/trips/") || pathname === "/api/fare-presets";
+    pathname.startsWith("/api/trips/") || pathname === "/api/fare-presets" ||
+    pathname.startsWith("/api/todo-off/");
 }
 
 /**
@@ -382,6 +390,30 @@ export async function handleWebApi(
     return await handleTripMembers(kv, req, ids, owner, name, parts[4]);
   }
 
+  // 今日やることから外す（人ごと）: PUT /api/todo-off/:key {label, until, note} / DELETE
+  if (parts[1] === "todo-off") {
+    if (owner === null) return json({ error: "forbidden" }, 403);
+    let key: string;
+    try {
+      key = decodeURIComponent(parts[2] ?? "");
+    } catch {
+      return json({ error: "invalid" }, 400);
+    }
+    if (parts.length !== 3 || !todoKeySchema.safeParse(key).success) {
+      return json({ error: "not found" }, 404);
+    }
+    if (req.method === "PUT") {
+      const parsed = todoOffInputSchema.safeParse(await readJson(req));
+      if (!parsed.success) return json({ error: "invalid", issues: parsed.error.issues }, 400);
+      return json({ todoOff: await setTodoOff(kv, owner.id, key, parsed.data, ids.nowIso()) });
+    }
+    if (req.method === "DELETE") {
+      await clearTodoOff(kv, owner.id, key);
+      return json({ ok: true });
+    }
+    return json({ error: "method not allowed" }, 405);
+  }
+
   if (parts[1] === "policy-templates") {
     // A facility has no sub-resources, so a deeper path is not a route.
     if (parts.length > 3) return json({ error: "not found" }, 404);
@@ -425,6 +457,7 @@ export async function handleWebApi(
           trips: await listTrips(kv, token),
           tripShares: await listTripShareViews(kv, owner.id),
           gone: await listGone(kv, owner.id, ids.nowIso()),
+          todoOff: await listTodoOff(kv, owner.id, ids.nowIso()),
         });
       }
       return json({ reservations: own.map(withSuggestion), trips: await listTrips(kv, token) });

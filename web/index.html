@@ -1681,32 +1681,196 @@
       box-shadow: var(--shadow);
     }
     /* 記録（誰がいつ何をしたか） */
-    .lg {
+    .rlog {
       margin-top: 8px;
       font-size: calc(12px * var(--fs));
       color: var(--ink-2);
     }
-    .lg-title {
+    .rlog-title {
       font-weight: 700;
       margin-bottom: 2px;
     }
-    .lg ul {
+    .rlog ul {
       list-style: none;
       margin: 0;
       padding: 0;
     }
-    .lg li {
+    .rlog li {
       display: flex;
       flex-wrap: wrap;
       gap: 0 8px;
     }
-    .lg-when {
+    .rlog-when {
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
     }
     .rail-item .whose {
       color: var(--ink-2);
       font-weight: 600;
+    }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+    /* 今日やることの×（どうするか選ぶ） */
+    .rail-item.has-x {
+      position: relative;
+    }
+    .rail-item.has-x > .lb,
+    .rail-item.has-x > .tt {
+      padding-right: calc(var(--btn-h) - 6px);
+    }
+    .todo-x {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+    }
+    .todo-x svg,
+    .tb-list .todo-x svg {
+      width: 18px;
+      height: 18px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+    }
+    .tb-list .todo-x {
+      position: static;
+      flex: 0 0 auto;
+    }
+    .sheet-opts {
+      border: 0;
+      margin: 0 0 10px;
+      padding: 0;
+      display: grid;
+      gap: 8px;
+    }
+    .sheet-opt {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--card);
+      cursor: pointer;
+      min-height: var(--btn-h);
+    }
+    .sheet-opt:has(input:checked) {
+      border-color: var(--lamp);
+      background: linear-gradient(var(--lamp-soft), var(--lamp-soft)), var(--card);
+    }
+    .sheet-opt.danger:has(input:checked) {
+      border-color: var(--danger-ink);
+    }
+    .sheet-opt.off {
+      opacity: .55;
+      cursor: default;
+    }
+    .sheet-opt input[type="radio"] {
+      width: 20px;
+      height: 20px;
+      min-height: 0;
+      margin: 2px 0 0;
+      padding: 0;
+      flex: 0 0 auto;
+      accent-color: var(--lamp);
+    }
+    .sheet-opt span {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: calc(14px * var(--fs));
+    }
+    .sheet-opt small {
+      font-size: calc(12px * var(--fs));
+      color: var(--ink-2);
+    }
+    #tsh_go:disabled {
+      opacity: .45;
+      cursor: default;
+    }
+    #tsh_go.danger {
+      background: var(--danger-ink);
+      border-color: var(--danger-ink);
+    }
+    .rail-off {
+      margin: 4px 0 9px;
+      font-size: calc(12.5px * var(--fs));
+      color: var(--ink-2);
+    }
+    .rail-off summary {
+      min-height: var(--btn-h);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 12px;
+      border: 1px dashed var(--line);
+      border-radius: 10px;
+      cursor: pointer;
+      font-weight: 600;
+      list-style: none;
+    }
+    .rail-off summary::-webkit-details-marker {
+      display: none;
+    }
+    .rail-off .ro-more {
+      color: var(--lamp-ink);
+      white-space: nowrap;
+    }
+    .rail-off[open] .ro-more {
+      visibility: hidden;
+    }
+    .rail-off ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+    .rail-off li {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 0;
+      border-top: 1px solid var(--line);
+    }
+    .rail-off li b {
+      color: var(--ink);
+    }
+    /* 終わった操作のお知らせと「元に戻す」（下のナビの上） */
+    .snack {
+      position: fixed;
+      left: 50%;
+      bottom: calc(96px + env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      z-index: 60;
+      display: none;
+      align-items: center;
+      gap: 12px;
+      width: min(520px, calc(100% - 32px));
+      padding: 8px 8px 8px 14px;
+      border-radius: 12px;
+      background: var(--ink);
+      color: var(--paper);
+      box-shadow: var(--shadow);
+      font-size: calc(13px * var(--fs));
+    }
+    .snack.on {
+      display: flex;
+    }
+    .snack span {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .snack .rowbtn {
+      flex-shrink: 0;
     }
     .pwa-update-bar.on {
       display: block;
@@ -3825,6 +3989,7 @@
             <summary><span class="help-acc-t">家族との共有と、編集の権限</span><span class="i-chev" aria-hidden="true"></span></summary>
             <div class="help-acc-body">
               <p class="help-p">家族旅行は、旅行の見出しの<b>「共有」</b>から相手を追加すると、<b>その旅行の予約が全部</b>相手の台帳にも並びます。あとから足す予約も自動で共有され、相手が同じ旅行名で足した予約もこちらに並びます。旅行の人数もそろいます。</p>
+              <p class="help-p">「今日やること」の右上の<b>×</b>から、どうするかを選べます（もう予約した・いらなくなった・あとで・出さない など）。理由は任意で残せます。外したものは下の「外しているやること」に並び、「戻す」で戻せます。あとで・出さないは自分の画面だけです。</p>
               <p class="help-p">共有された予約も「今日やること」に並びます（「〜さんの予約」と付きます）。開いた行の<b>「記録」</b>に、誰がいつ予約した・いらなくなった（理由）・提案したかが残ります。持ち主が共有していた予約を消すと、履歴の「消された共有の予約」に、誰が・いつ・理由が60日残ります。iPhone のホーム画面のアプリでは、家族が別の端末で変えると上に<b>「最新にする」</b>が出ます。</p>
               <p class="help-p">1件だけ見せたいときは、予約行の「招待」から、メールアドレスかユーザーID（完全一致）で相手を追加します。相手の台帳にもその予約が並び、期限のお知らせもそれぞれのLINEやメールに届きます。</p>
               <p class="help-p">招待するときに<b>「編集を許可する」</b>にチェックを入れると、相手も<b>候補グループ名・お店の名前・日時・金額・場所・キャンセル規定</b>を直せます。チェックしなければ閲覧のみです。あとから変えたくなったら、招待画面の一覧で「編集を許可」・「閲覧のみにする」を切り替えられます。</p>
@@ -4338,6 +4503,22 @@
       </div>
     </div>
 
+    <!-- 今日やることの×・いらなくなった・削除: どうするかを選び、理由（任意）を残してから実行する -->
+    <div class="overlay" id="todoSheet">
+      <div class="modal" style="max-width:440px">
+        <div class="modal-head"><h3 id="tsh_title">どうしますか？</h3><button class="x" data-close aria-label="閉じる">×</button></div>
+        <p class="hint" id="tsh_lead" style="margin-bottom:8px"></p>
+        <fieldset class="sheet-opts" id="tsh_opts"><legend class="sr-only">どうするか</legend></fieldset>
+        <div id="tsh_noteRow">
+          <label for="tsh_note">理由・メモ（任意）</label>
+          <textarea id="tsh_note" rows="2" maxlength="200" placeholder="例: 当日の天気で決める"></textarea>
+          <div class="hint" id="tsh_noteHint" style="margin:4px 0 0"></div>
+        </div>
+        <div class="modal-foot"><button class="btn-ghost" data-close>やめる</button><button class="btn-primary" id="tsh_go" disabled>選んでください</button></div>
+      </div>
+    </div>
+    <div class="snack" id="snack" role="status" aria-live="polite"><span id="snackText"></span><button class="rowbtn" id="snackUndo">元に戻す</button></div>
+
     <!-- 旅行の共有 -->
     <div class="overlay" id="tripShareOverlay">
       <div class="modal" style="max-width:440px">
@@ -4425,6 +4606,8 @@
     let tripMeta = [];
     let tripShares = []; // 旅行ごとの共有（GET /api/reservations → tripShares）
     let goneShared = []; // 共有されていて持ち主が消した予約（誰が・いつ・理由）
+    let todoOff = []; // 自分が今日やることから外したもの（あとで／出さない、理由）
+    const todoSpecs = new Map(); // やることの × で開くシートの中身（key ごと）
     // 画面に出している台帳の中身の指紋。別の端末での変更を見つけてバーを出すのに使う。
     let shownSig = "";
     const ledgerSig = (j) =>
@@ -4434,6 +4617,7 @@
         j.trips || [],
         (j.tripShares || []).map((t) => [t.name, t.people.length]),
         (j.gone || []).length,
+        (j.todoOff || []).map((t) => t.key),
       ]);
     let editingId = null;
     // 開いたときの規定（分けて取ったほかの予約にも、変えたときだけ同じ規定を入れる）。
@@ -5502,6 +5686,7 @@
         tripMeta = Array.isArray(j.trips) ? j.trips : [];
         tripShares = Array.isArray(j.tripShares) ? j.tripShares : [];
         goneShared = Array.isArray(j.gone) ? j.gone : [];
+        todoOff = Array.isArray(j.todoOff) ? j.todoOff : [];
         shownSig = ledgerSig(j);
         q("#freshBar").classList.remove("on");
         dataLoaded = true;
@@ -5741,6 +5926,21 @@
       // 旅行の見出し: 日付の幅・件数・費用・決めることを1か所に。費用の見込みでは、
       // どれか1つの組は1つとして数える（確定があれば候補は足さない。無ければいちばん
       // 高い候補だけ）。要キャンセルは数えない。
+      // 旅行の「予約がまだ」の行の×: 予約した／いらなくなった（あとで・出さないは今日やることだけ）。
+      const tripBookX = (r) => {
+        if (viewingDemo || !ME || ME.viewOnly) return "";
+        const spec = {
+          key: `tripbook:${r.id}`,
+          kind: "book",
+          title: `${r.service} を予約する`,
+          rows: [r],
+          canBook: !r.shared || r.shared.role === "editor",
+          shared: r.shared || null,
+          noSnooze: true,
+        };
+        todoSpecs.set(spec.key, spec);
+        return `<button class="iconbtn todo-x" data-todo-x="${esc(spec.key)}" aria-label="「${esc(spec.title)}」をどうするか選ぶ"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
+      };
       const tripHead = (t, us) => {
         const rows = us.flatMap((u) => u.rows);
         const starts = rows.map(startMs).filter((n) => !Number.isNaN(n));
@@ -5805,7 +6005,7 @@
                     opensInfo(r, now) ? `<span class="tb-who">（${esc(opensInfo(r, now).text)}）</span>` : ""
                   }</span>${
                     !r.shared && canAdd ? `<button class="rowbtn" data-booked="${r.id}">予約した</button>` : ""
-                  }</li>`
+                  }${tripBookX(r)}</li>`
                 ).join("")
               }</ul>`
               : ""
@@ -5931,12 +6131,16 @@
         b.onclick = () => {
           const path = `/api/reservations/${b.dataset.suggest}/suggest`;
           if (b.dataset.act === "withdraw") return act("DELETE", path);
-          let note = null;
-          if (b.dataset.act === "cancel") {
-            note = askReason("いらなくなった理由（任意）。持ち主と共有している家族に見えます。");
-            if (note === null) return;
-          }
-          act("POST", path, { action: b.dataset.act, note });
+          if (b.dataset.act !== "cancel") return act("POST", path, { action: b.dataset.act });
+          const r = data.find((x) => x.id === b.dataset.suggest);
+          const owner = r && r.shared ? r.shared.ownerDisplayName : "持ち主";
+          openSheet({
+            title: `「${r ? r.service : "この予約"}」の取り消しを提案`,
+            lead: `確定と取り消しは${owner}さんが行います。提案すると${owner}さんに届きます。`,
+            options: [{ value: "go", label: "取り消しを提案する", desc: "理由も一緒に届き、記録に残ります", note: true }],
+            noteHint: "共有している家族にも見えます。",
+            run: (_v, note) => act("POST", path, { action: "cancel", note }),
+          });
         }
       );
       // いらなくなった（自分の予約）: 取ってあるなら要キャンセル、まだ取っていない案なら見送り。理由は記録に残る。
@@ -5944,13 +6148,23 @@
         b.onclick = () => {
           const r = data.find((x) => x.id === b.dataset.dropOwn);
           if (!r) return;
-          const what = unbooked(r)
-            ? "見送りにします（まだ予約していないので連絡は要りません）。"
-            : "要キャンセルにします。宿や店への取り消しの連絡はご自分でお願いします。";
-          if (!confirm(`「${r.service}」は${what}よろしいですか？`)) return;
-          const reason = askReason("いらなくなった理由（任意）。共有している家族にも見えます。");
-          if (reason === null) return;
-          act("POST", `/api/reservations/${r.id}/drop`, { reason });
+          openSheet({
+            title: `「${r.service}」はいらなくなった`,
+            lead: unbooked(r)
+              ? "まだ予約していないので、見送りにします。連絡は要りません。"
+              : "要キャンセルにします。宿や店への取り消しの連絡はご自分でお願いします。",
+            options: [{
+              value: "go",
+              label: unbooked(r) ? "見送りにする" : "要キャンセルにする",
+              desc: "履歴の「キャンセル済み」から戻せます",
+              note: true,
+            }],
+            noteHint: "記録に残り、共有している家族にも見えます。",
+            run: async (_v, note) => {
+              await act("POST", `/api/reservations/${r.id}/drop`, { reason: note });
+              showSnack(`「${r.service}」をいらなくなったにしました`);
+            },
+          });
         }
       );
       document.querySelectorAll("[data-accept]").forEach((b) =>
@@ -5972,6 +6186,20 @@
         g.onpointerdown = gripDown;
         g.onkeydown = gripKey;
       });
+      document.querySelectorAll("[data-todo-x]").forEach((b) =>
+        b.onclick = () => openTodoSheet(todoSpecs.get(b.dataset.todoX))
+      );
+      document.querySelectorAll("[data-todo-on]").forEach((b) =>
+        b.onclick = async () => {
+          const key = b.dataset.todoOn;
+          try {
+            await api("DELETE", `/api/todo-off/${encodeURIComponent(key)}`);
+          } catch (e) {
+            failed(e);
+          }
+          await refresh();
+        }
+      );
       // 「予約した」: 分けて取った便の「予約する」は1つにまとめて出すので、id はカンマ区切りで来ることがある。
       document.querySelectorAll("[data-booked]").forEach((b) =>
         b.onclick = async () => {
@@ -6001,18 +6229,12 @@
         b.onclick = () => {
           // キャンセル済みの「完全に削除」と同じハード削除なのに、こちらだけ戻せない
           // ことを言っていなかった。押される機会は履歴のほうが多い。
-          if (!confirm("この予約を削除すると元に戻せません。よろしいですか？")) return;
-          const reason = askReason("消す理由（任意）。共有している家族の台帳に、誰が消したかと一緒に残ります。");
-          if (reason === null) return;
-          act("DELETE", `/api/reservations/${b.dataset.del}`, { reason });
+          askDelete(b.dataset.del);
         }
       );
       document.querySelectorAll("[data-del-hard]").forEach((b) =>
         b.onclick = () => {
-          if (!confirm("完全に削除すると復元できません。よろしいですか？")) return;
-          const reason = askReason("消す理由（任意）。共有している家族の台帳に、誰が消したかと一緒に残ります。");
-          if (reason === null) return;
-          act("DELETE", `/api/reservations/${b.dataset.delHard}`, { reason });
+          askDelete(b.dataset.delHard);
         }
       );
       document.querySelectorAll("[data-invite]").forEach((b) =>
@@ -6187,6 +6409,21 @@
       // 見えないと」）。持ち主にしかできない操作のボタンは出さず、誰の予約かを添える。
       const whose = (r) => r.shared ? `<div class="ds whose">${esc(r.shared.ownerDisplayName)}さんの予約</div>` : "";
       const canWrite = (r) => !r.shared || r.shared.role === "editor";
+      // ×（どうするか選ぶ）を付けて並べる。自分が外したもの（あとで・出さない）は並べず、
+      // 下の「外しているやること」に回す。
+      const hidden = [];
+      const pushTodo = (spec, html) => {
+        todoSpecs.set(spec.key, spec);
+        const off = todoOff.find((t) => t.key === spec.key);
+        if (off) {
+          hidden.push({ spec, off });
+          return;
+        }
+        const x = viewingDemo || !ME || ME.viewOnly
+          ? ""
+          : `<button class="iconbtn todo-x" data-todo-x="${esc(spec.key)}" aria-label="「${esc(spec.title)}」をどうするか選ぶ"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
+        items.push(html.replace(/^<div class="rail-item/, `<div class="has-x rail-item`).replace(/^(<div[^>]*>)/, `$1${x}`));
+      };
       for (const r of active) {
         if (r.status !== "to_cancel") continue;
         const dl = freeDeadline(r);
@@ -6222,7 +6459,16 @@
         const soon = dl && dl - now <= 2 * DAY;
         const names = u.live.slice(0, 3).map((r) => esc(r.service)).join("・") +
           (u.live.length > 3 ? `・ほか${u.live.length - 3}件` : "");
-        items.push(
+        pushTodo(
+          {
+            key: `decide:${u.key}`,
+            kind: "decide",
+            title: `${u.title} ${u.mode === "over" ? "の多い分を外す" : "を決める"}`,
+            unitKey: u.key,
+            deadlineMs: dl || null,
+            kept: u.live.find((r) => r.status === "confirmed") || null,
+            rest: u.live.filter((r) => r.status === "candidate"),
+          },
           `<div class="rail-item${soon ? "" : " soft"}"><div class="lb${soon ? "" : " lamp"}">${
             dl ? `◆${fmtDate(dl)} まで` : "いつでも"
           }</div><div class="tt"><b>${esc(u.title)} ${
@@ -6233,7 +6479,15 @@
       // 分けて取ったが、人数分に足りない組。席を取り足すのは人の仕事なので、知らせる。
       for (const u of units) {
         if (!u.short || u.short <= 0) continue;
-        items.push(
+        pushTodo(
+          {
+            key: `short:${u.key}`,
+            kind: "short",
+            title: `${u.title} が${u.short}人分足りない`,
+            head: u.live[0] || u.rows[0],
+            trip: u.trip || null,
+            canAdd: u.live.every((r) => canWrite(r)),
+          },
           `<div class="rail-item"><div class="lb">早めに</div><div class="tt"><b>${
             esc(u.title)
           } が${u.short}人分足りない</b></div><div class="ds">${u.party}人${
@@ -6254,7 +6508,8 @@
         const after = a.pct === 0
           ? (pen ? `過ぎると最低 ${yen(pen)} かかります。` : "過ぎるとキャンセル料がかかります。")
           : (a.next !== null ? `過ぎると${a.next}%になります。` : "過ぎるとキャンセル料が上がります。");
-        items.push(
+        pushTodo(
+          { key: `decide1:${r.id}`, kind: "decide1", title: `${r.service} を決める`, r, deadlineMs: dl },
           `<div class="rail-item"><div class="lb">${
             today ? "今日中" : `◆${fmtDate(dl)} まで`
           }</div><div class="tt"><b>${
@@ -6271,7 +6526,8 @@
         const ride = units.find((u) => u.ride && u.rows.some((x) => x.id === r.id));
         if (ride && ride.rows.some((x) => x.id !== r.id && policySeen.has(x.id))) continue;
         policySeen.add(r.id);
-        items.push(
+        pushTodo(
+          { key: `policy:${r.id}`, kind: "policy", title: `${r.service} の規定を入れる`, r, canEdit: canWrite(r) },
           `<div class="rail-item soft"><div class="lb muted">いつでも</div><div class="tt"><b>${
             esc(r.service)
           } の規定を入れる</b></div><div class="ds">入れると期限を見張れます</div>${whose(r)}${
@@ -6302,7 +6558,15 @@
           : o.open
           ? `${o.text.replace(/^予約できます/, "予約の受付が始まっています")}${decided ? "" : "。取るなら予約してから押します"}`
           : `予約の受付はこの日時から${decided ? "" : "（候補のまま）"}`;
-        items.push(
+        pushTodo(
+          {
+            key: `book:${group[0].id}`,
+            kind: "book",
+            title: `${r.service} を予約する`,
+            rows: group,
+            canBook: canWrite(r),
+            shared: r.shared || null,
+          },
           `<div class="rail-item${soon ? "" : " soft"}"><div class="lb${soon ? "" : " lamp"}">${lb}</div><div class="tt"><b>${
             esc(r.service)
           } を予約する</b></div><div class="ds">${parts}${ds}</div>${whose(r)}${
@@ -6334,7 +6598,17 @@
         "aria-label",
         doneCount === 0 ? "終了した予約はまだありません" : `終了した予約 ${doneCount}件`,
       );
-      q("#rail").innerHTML = (items.length ? items.join("") : railIdleHtml(active, now)) +
+      // 外しているやること（自分の画面だけ）。理由と期限を見て、戻せる。
+      const offHtml = hidden.length
+        ? `<details class="rail-off"><summary><span>外しているやること ${hidden.length}件</span><span class="ro-more">見る</span></summary><ul>${
+          hidden.map(({ spec, off }) =>
+            `<li><div><b>${esc(spec.title)}</b><div class="ds">${
+              off.until ? `あとで（${fmtDate(Date.parse(off.until))}にまた出します）` : "出さない"
+            }${off.note ? ` · ${esc(off.note)}` : ""}</div></div><button class="rowbtn" data-todo-on="${esc(spec.key)}">戻す</button></li>`
+          ).join("")
+        }</ul></details>`
+        : "";
+      q("#rail").innerHTML = (items.length ? items.join("") : railIdleHtml(active, now)) + offHtml +
         `<div class="rail-done">終了 ${doneCount}件</div>`;
     }
     // 日付の境目で数える残り日数（時刻差ではないので「あと0日」が出ない）
@@ -6684,11 +6958,11 @@
       const log = Array.isArray(r.log) ? r.log : [];
       if (!log.length) return "";
       const rows = log.slice(-5).reverse().map((e) =>
-        `<li><span class="lg-when">${fmtLogWhen(e.at)}</span><span class="lg-what">${esc(e.byName)}さん: ${
+        `<li><span class="rlog-when">${fmtLogWhen(e.at)}</span><span class="rlog-what">${esc(e.byName)}さん: ${
           LOG_WORDS[e.what] || esc(e.what)
         }${e.note ? `（${esc(e.note)}）` : ""}</span></li>`
       ).join("");
-      return `<div class="lg"><div class="lg-title">記録</div><ul>${rows}</ul></div>`;
+      return `<div class="rlog"><div class="rlog-title">記録</div><ul>${rows}</ul></div>`;
     }
     function rowHtml(r, inItem) {
       const now = Date.now(),
@@ -6861,10 +7135,228 @@
       act("POST", `/api/reservations/${id}/confirm`);
     }
 
-    // 理由を聞く（任意）。null＝やめた、""＝理由なし。200字まで（サーバと同じ）。
-    function askReason(message) {
-      const v = prompt(message, "");
-      return v === null ? null : v.trim().slice(0, 200);
+    // ---- どうするかを選ぶシート（今日やることの×・いらなくなった・削除）----
+    // 押してすぐ消さない: 選ぶ → 理由（任意）→「決める」の2段。外したものは戻せる。
+    let sheetRun = null;
+    function openSheet({ title, lead, options, run, noteHint }) {
+      sheetRun = { options, run };
+      q("#tsh_title").textContent = title;
+      q("#tsh_lead").textContent = lead || "";
+      const box = q("#tsh_opts");
+      box.innerHTML = `<legend class="sr-only">どうするか</legend>` + options.map((o, i) =>
+        `<label class="sheet-opt${o.danger ? " danger" : ""}${o.disabled ? " off" : ""}"><input type="radio" name="tsh" value="${i}"${
+          o.disabled ? " disabled" : ""
+        }${options.length === 1 && !o.disabled ? " checked" : ""}><span><b>${esc(o.label)}</b>${
+          o.desc ? `<small>${esc(o.desc)}</small>` : ""
+        }</span></label>`
+      ).join("");
+      q("#tsh_note").value = "";
+      q("#tsh_noteHint").textContent = noteHint || "";
+      box.querySelectorAll("input").forEach((x) => x.onchange = syncSheet);
+      syncSheet();
+      q("#todoSheet").classList.add("on");
+    }
+    function sheetChoice() {
+      const x = q("#tsh_opts").querySelector("input:checked");
+      return x && sheetRun ? sheetRun.options[Number(x.value)] : null;
+    }
+    function syncSheet() {
+      const o = sheetChoice();
+      q("#tsh_noteRow").style.display = o && o.note ? "" : "none";
+      const go = q("#tsh_go");
+      go.disabled = !o;
+      go.textContent = o ? (o.go || o.label) : "選んでください";
+      go.classList.toggle("danger", !!(o && o.danger));
+    }
+    q("#tsh_go").onclick = async () => {
+      const o = sheetChoice();
+      if (!o || !sheetRun) return;
+      const note = o.note ? (q("#tsh_note").value.trim().slice(0, 200) || null) : null;
+      const run = sheetRun.run;
+      q("#todoSheet").classList.remove("on");
+      await run(o.value, note);
+    };
+    // 終わった操作を知らせ、戻せるものは「元に戻す」を出す（8秒）。
+    let snackTimer = 0;
+    function showSnack(text, undo) {
+      q("#snackText").textContent = text;
+      const b = q("#snackUndo");
+      b.hidden = !undo;
+      b.onclick = async () => {
+        q("#snack").classList.remove("on");
+        if (undo) await undo();
+      };
+      q("#snack").classList.add("on");
+      clearTimeout(snackTimer);
+      snackTimer = setTimeout(() => q("#snack").classList.remove("on"), 8000);
+    }
+    async function setOff(spec, until, note) {
+      try {
+        await api("PUT", `/api/todo-off/${encodeURIComponent(spec.key)}`, { label: spec.title, until, note });
+      } catch (e) {
+        failed(e);
+        return;
+      }
+      await refresh();
+      showSnack(`「${spec.title}」を${until ? "あとでにしました" : "今日やることから外しました"}`, async () => {
+        await api("DELETE", `/api/todo-off/${encodeURIComponent(spec.key)}`).catch(failed);
+        await refresh();
+      });
+    }
+    // 「あとで」をいつまでにするか。期限があるなら、その前日を越えない。
+    function laterUntil(spec, days) {
+      let until = Date.now() + days * DAY;
+      if (spec.deadlineMs) until = Math.min(until, spec.deadlineMs - DAY);
+      return until > Date.now() + 60 * 60 * 1000 ? new Date(until).toISOString() : null;
+    }
+    async function dropRows(rows, note) {
+      try {
+        for (const r of rows) await api("POST", `/api/reservations/${r.id}/drop`, { reason: note });
+      } catch (e) {
+        failed(e);
+      }
+      await refresh();
+    }
+    function openTodoSheet(spec) {
+      if (!spec) return;
+      const opts = [];
+      const later = (days) => {
+        const until = laterUntil(spec, days);
+        opts.push({
+          value: "later",
+          label: "あとで",
+          desc: until ? `${fmtDate(Date.parse(until))}にまた出します（自分の画面だけ）` : "期限が近いので選べません",
+          disabled: !until,
+          note: true,
+          go: "あとでにする",
+          until,
+        });
+      };
+      const hide = (label, desc) =>
+        opts.push({ value: "hide", label, desc: desc + "下の「外しているやること」から戻せます。", note: true, go: "外す" });
+      if (spec.kind === "book") {
+        const rows = spec.rows;
+        if (spec.canBook) opts.push({ value: "booked", label: "もう予約した", desc: "予約した人に自分の名前が入ります" });
+        opts.push({
+          value: "drop",
+          label: "いらなくなった",
+          desc: spec.shared
+            ? `${spec.shared.ownerDisplayName}さんに取り消しを提案します（理由も届きます）`
+            : "見送りにします。まだ予約していないので連絡は要りません。履歴の「キャンセル済み」から戻せます",
+          note: true,
+          go: spec.shared ? "取り消しを提案する" : "いらなくなったにする",
+        });
+        if (!spec.noSnooze) {
+          later(3);
+          hide("今日やることに出さない", "ほかの家族が予約するときなど。自分の画面だけです。");
+        }
+      } else if (spec.kind === "policy") {
+        if (spec.canEdit) opts.push({ value: "edit", label: "規定を入れる", desc: "予約の画面やメールのキャンセル規定を入れます" });
+        later(7);
+        hide("出さない", "規定が分からないままでいいとき。期限は見張れません。");
+      } else if (spec.kind === "decide") {
+        opts.push({ value: "compare", label: "比べて決める", desc: "金額と期限を並べて、1つを選びます" });
+        if (spec.kept && spec.rest.length) {
+          opts.push({
+            value: "keep",
+            label: `「${spec.kept.service}」のままにする`,
+            desc: "ほかの候補はいらなくなったにします（取ってあれば要キャンセル、案なら見送り。共有された予約は持ち主に提案）",
+            note: true,
+            go: "このままにする",
+          });
+        }
+        later(3);
+      } else if (spec.kind === "decide1") {
+        const r = spec.r;
+        opts.push(
+          r.shared
+            ? { value: "suggest-confirm", label: "確定を提案", desc: `${r.shared.ownerDisplayName}さんに届きます`, note: true }
+            : { value: "confirm", label: "これで確定", desc: "同じ候補グループのほかの候補は要キャンセルになります" },
+        );
+        opts.push({
+          value: "drop",
+          label: "いらなくなった",
+          desc: r.shared ? `${r.shared.ownerDisplayName}さんに取り消しを提案します` : "取ってある予約なので要キャンセルになります。連絡はご自分で",
+          note: true,
+          go: r.shared ? "取り消しを提案する" : "いらなくなったにする",
+        });
+        later(1);
+      } else if (spec.kind === "short") {
+        if (spec.canAdd) opts.push({ value: "add", label: "予約を足す", desc: "足りない人数分の予約を入れます" });
+        if (spec.trip) opts.push({ value: "people", label: "旅行の人数を直す", desc: "人数が変わったとき" });
+        hide("このままでいい", "足りないままで行くとき。");
+      }
+      openSheet({
+        title: spec.title,
+        lead: "どうするかを選んでください。",
+        options: opts,
+        run: async (value, note) => {
+          const o = opts.find((x) => x.value === value);
+          if (value === "later") return setOff(spec, o.until, note);
+          if (value === "hide") return setOff(spec, null, note);
+          if (value === "booked") {
+            try {
+              for (const r of spec.rows) await api("PATCH", `/api/reservations/${r.id}`, { booked: true });
+            } catch (e) {
+              failed(e);
+            }
+            return refresh();
+          }
+          if (value === "drop") {
+            const rows = spec.rows || [spec.r];
+            if (rows[0].shared) {
+              for (const r of rows) {
+                await api("POST", `/api/reservations/${r.id}/suggest`, { action: "cancel", note }).catch(failed);
+              }
+              await refresh();
+              return showSnack(`${rows[0].shared.ownerDisplayName}さんに取り消しを提案しました`);
+            }
+            await dropRows(rows, note);
+            return showSnack(`「${rows[0].service}」をいらなくなったにしました`);
+          }
+          if (value === "keep") {
+            const own = spec.rest.filter((r) => !r.shared);
+            const shared = spec.rest.filter((r) => r.shared);
+            await dropRows(own, note);
+            for (const r of shared) {
+              await api("POST", `/api/reservations/${r.id}/suggest`, { action: "cancel", note }).catch(failed);
+            }
+            if (shared.length) await refresh();
+            return showSnack(`「${spec.kept.service}」のままにしました`);
+          }
+          if (value === "compare") return openCompare(spec.unitKey);
+          if (value === "edit") return openAdd(data.find((x) => x.id === spec.r.id));
+          if (value === "confirm") return askConfirm(spec.r.id);
+          if (value === "suggest-confirm") {
+            return act("POST", `/api/reservations/${spec.r.id}/suggest`, { action: "confirm", note });
+          }
+          if (value === "add") {
+            const b = document.querySelector(`[data-ride-add="${spec.head.id}"]`);
+            if (b) return b.click();
+            return openAdd(spec.head);
+          }
+          if (value === "people") {
+            const b = [...document.querySelectorAll("[data-trip-people]")].find((x) => x.dataset.tripPeople === spec.trip);
+            if (b) b.click();
+          }
+        },
+      });
+    }
+    // 削除は元に戻せないので、赤い「削除する」を選んでから押す2段にし、理由（任意）を残す。
+    function askDelete(id) {
+      const r = data.find((x) => x.id === id);
+      openSheet({
+        title: `「${r ? r.service : "この予約"}」を削除`,
+        lead: "削除すると元に戻せません。要らなくなっただけなら、行の「いらなくなった」なら戻せます。",
+        options: [{
+          value: "go",
+          label: "削除する",
+          desc: "共有している家族の台帳には、誰が・いつ・理由が60日残ります",
+          danger: true,
+          note: true,
+        }],
+        run: (_v, note) => act("DELETE", `/api/reservations/${id}`, { reason: note }),
+      });
     }
     async function act(method, path, body) {
       try {
