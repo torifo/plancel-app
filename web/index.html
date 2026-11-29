@@ -3636,7 +3636,7 @@
     <!-- 家族が別の端末で変えた内容（iPhone のホーム画面のアプリには再読み込みが無い）。 -->
     <div class="pwa-update-bar" id="freshBar" role="status" aria-live="polite">
       <div class="inner">
-        <div class="copy">家族が予約を更新しました。</div>
+        <div class="copy">予約が変わりました。</div>
         <button class="btn-primary" id="freshApply">最新にする</button>
         <button class="x" id="freshDismiss" aria-label="このお知らせを閉じる">×</button>
       </div>
@@ -3936,7 +3936,7 @@
               <p class="help-p">4人で行くのに2人ずつしか取れなかった便のように、1つの便や宿を分けて予約したときは、追加・編集画面の「予約と料金」で「＋別に取った予約を足す」を押し、予約ごとに人数・金額・予約番号を入れます。台帳では1つの便の下に予約が並びます。旅行の人数より多いときや、同じ時間帯に別の便があるときは、警告つきの「比べる」囲みになります。人数・金額・予約番号・運賃は、メモに書かずにそれぞれの欄へ入れてください。</p>
               <p class="help-p">旅行は決めたけれど、まだ予約していないもの（レンタカー・駐車場・お店など）は、旅行の見出しの「＋予約項目を追加」→「これから予約するものを追加」から、名前と種類だけで足せます（日付は旅行の初日・時刻は未定で始まります）。同じボタンから、予約確認メールの貼り付けやスクショ・写真の読み取りでも、その旅行に入れられます。旅行の「予約がまだ」と「今日やること」に並ぶので、取ったら「予約した」を押し、金額と規定を入れてください。</p>
               <p class="help-p">タイムズカーの「返す日時の2週間前から」や駐車場の「○日0時から」のように、まだ予約を受け付けていないものは、「まだ予約していない」に印を付けると出る<b>「予約できるようになる日時」</b>に入れます。その日時の前日から「今日やること」に出ます。</p>
-              <p class="help-p">便・バス・列車は<b>到着時刻</b>、車は<b>返す時刻</b>も入れられます。入れると、一覧の開始時刻の下に出ます。</p>
+              <p class="help-p">便・バス・列車は<b>到着時刻</b>、車は<b>返す時刻</b>も入れられます。入れると、台帳の開始時刻の下に出ます。</p>
               <p class="help-p">貼り付け・スクショ・.ics・手動は、登録の前に確認画面が出ます。読み取りが外れていたら、その場で直してから登録してください。</p>
               <p class="help-p" id="helpWayMailNote" style="display:none"><b>転送だけは確認画面がありません。</b>メールが届いた時点で候補として並ぶので、あとから台帳で見て直してください。</p>
               <p class="help-p">このほか、LINEのトークにメール本文やスクリーンショットを送っても同じように読み取れます（→「お知らせ（LINE・メール）と連携」）。</p>
@@ -3990,8 +3990,8 @@
             <div class="help-acc-body">
               <p class="help-p">家族旅行は、旅行の見出しの<b>「共有」</b>から相手を追加すると、<b>その旅行の予約が全部</b>相手の台帳にも並びます。あとから足す予約も自動で共有され、相手が同じ旅行名で足した予約もこちらに並びます。旅行の人数もそろいます。</p>
               <p class="help-p">「今日やること」の右上の<b>×</b>から、どうするかを選べます（もう予約した・いらなくなった・あとで・出さない など）。理由は任意で残せます。外したものは下の「外しているやること」に並び、「戻す」で戻せます。あとで・出さないは自分の画面だけです。</p>
-              <p class="help-p">共有された予約も「今日やること」に並びます（「〜さんの予約」と付きます）。開いた行の<b>「記録」</b>に、誰がいつ予約した・いらなくなった（理由）・提案したかが残ります。持ち主が共有していた予約を消すと、履歴の「消された共有の予約」に、誰が・いつ・理由が60日残ります。iPhone のホーム画面のアプリでは、家族が別の端末で変えると上に<b>「最新にする」</b>が出ます。</p>
-              <p class="help-p">1件だけ見せたいときは、予約行の「招待」から、メールアドレスかユーザーID（完全一致）で相手を追加します。相手の台帳にもその予約が並び、期限のお知らせもそれぞれのLINEやメールに届きます。</p>
+              <p class="help-p">共有された予約も「今日やること」に並びます（「〜さんの予約」と付きます）。開いた行の<b>「記録」</b>に、誰がいつ予約した・いらなくなった（理由）・提案したかが残ります。持ち主が共有していた予約を削除すると、履歴の「削除された共有の予約」に、誰が・いつ・理由が60日残ります。iPhone のホーム画面のアプリでは、家族がほかのスマホで変えると上に<b>「最新にする」</b>が出ます。</p>
+              <p class="help-p">1件だけ見せたいときは、予約を開いて「招待」を押し、相手のメールアドレスかユーザーIDを正確に入れて追加します。相手の台帳にもその予約が並び、期限のお知らせもそれぞれのLINEやメールに届きます。</p>
               <p class="help-p">招待するときに<b>「編集を許可する」</b>にチェックを入れると、相手も<b>候補グループ名・お店の名前・日時・金額・場所・キャンセル規定</b>を直せます。チェックしなければ閲覧のみです。あとから変えたくなったら、招待画面の一覧で「編集を許可」・「閲覧のみにする」を切り替えられます。</p>
               <p class="help-p"><b>確定・キャンセル・削除・招待はオーナーだけ</b>です。確定は候補グループ全体を動かし、削除は元に戻せないので、細かい直しを任せた相手には開いていません。編集を許可された方も、この4つはできません。</p>
               <p class="help-p">共有された予約は、開いて<b>「取り消しを提案」「確定を提案」</b>を押すと、オーナーに LINE（未連携ならメール）で届きます。比べる画面で「こちらに決める」を押したときも、相手の予約には自動で提案が付きます。オーナーは「今日やること」から受けるかどうかを選べます。</p>
@@ -6063,14 +6063,14 @@
         }
         // 共有されていて、持ち主が消した予約（オーナー 2026-11-29「誰が消したか」）。60日残る。
         if (goneShared.length) {
-          sections.push(`<h3>消された共有の予約（${goneShared.length}件）</h3>
-          <p class="hint">共有されていた予約を、持ち主が台帳から消しました。60日たつと、ここからも消えます。</p>
+          sections.push(`<h3>削除された共有の予約（${goneShared.length}件）</h3>
+          <p class="hint">共有されていた予約を、持ち主が台帳から削除しました。60日たつと、ここからも消えます。</p>
           ${
             goneShared.map((g) => {
               const st = startMs(g);
               return `<div class="resv finished-row"><div><div class="name">${esc(g.service)}</div><div class="sub">${
                 Number.isNaN(st) ? "" : fmtDate(st) + " · "
-              }${esc(g.byName)}さんが ${fmtLogWhen(g.at)} に消しました${g.reason ? `（理由: ${esc(g.reason)}）` : ""}</div></div>${
+              }${esc(g.byName)}さんが ${fmtLogWhen(g.at)} に削除しました${g.reason ? `（理由: ${esc(g.reason)}）` : ""}</div></div>${
                 g.trip ? `<div class="sub" style="align-self:center">旅行: ${esc(g.trip)}</div>` : ""
               }</div>`;
             }).join("")
@@ -6162,7 +6162,7 @@
             noteHint: "記録に残り、共有している家族にも見えます。",
             run: async (_v, note) => {
               await act("POST", `/api/reservations/${r.id}/drop`, { reason: note });
-              showSnack(`「${r.service}」をいらなくなったにしました`);
+              showSnack(`「${r.service}」を「いらなくなった」にしました`);
             },
           });
         }
@@ -6603,7 +6603,7 @@
         ? `<details class="rail-off"><summary><span>外しているやること ${hidden.length}件</span><span class="ro-more">見る</span></summary><ul>${
           hidden.map(({ spec, off }) =>
             `<li><div><b>${esc(spec.title)}</b><div class="ds">${
-              off.until ? `あとで（${fmtDate(Date.parse(off.until))}にまた出します）` : "出さない"
+              off.until ? `あとで（${fmtDate(Date.parse(off.until))}にまた出します）` : "もう出さない"
             }${off.note ? ` · ${esc(off.note)}` : ""}</div></div><button class="rowbtn" data-todo-on="${esc(spec.key)}">戻す</button></li>`
           ).join("")
         }</ul></details>`
@@ -6946,7 +6946,7 @@
       restored: "候補に戻した",
       proposed_cancel: "取り消しを提案",
       proposed_confirm: "確定を提案",
-      accepted: "提案を受けた",
+      accepted: "提案を受け入れた",
       declined: "提案を見送った",
     };
     const fmtLogWhen = (iso) => {
@@ -7253,14 +7253,14 @@
       } else if (spec.kind === "policy") {
         if (spec.canEdit) opts.push({ value: "edit", label: "規定を入れる", desc: "予約の画面やメールのキャンセル規定を入れます" });
         later(7);
-        hide("出さない", "規定が分からないままでいいとき。期限は見張れません。");
+        hide("もう出さない", "規定が分からないままでいいとき。期限は見張れません。");
       } else if (spec.kind === "decide") {
         opts.push({ value: "compare", label: "比べて決める", desc: "金額と期限を並べて、1つを選びます" });
         if (spec.kept && spec.rest.length) {
           opts.push({
             value: "keep",
             label: `「${spec.kept.service}」のままにする`,
-            desc: "ほかの候補はいらなくなったにします（取ってあれば要キャンセル、案なら見送り。共有された予約は持ち主に提案）",
+            desc: "ほかの候補は「いらなくなった」にします（予約済みなら要キャンセル、まだ予約していなければ見送り。共有された予約は持ち主に提案）",
             note: true,
             go: "このままにする",
           });
@@ -7312,7 +7312,7 @@
               return showSnack(`${rows[0].shared.ownerDisplayName}さんに取り消しを提案しました`);
             }
             await dropRows(rows, note);
-            return showSnack(`「${rows[0].service}」をいらなくなったにしました`);
+            return showSnack(`「${rows[0].service}」を「いらなくなった」にしました`);
           }
           if (value === "keep") {
             const own = spec.rest.filter((r) => !r.shared);
@@ -7347,7 +7347,7 @@
       const r = data.find((x) => x.id === id);
       openSheet({
         title: `「${r ? r.service : "この予約"}」を削除`,
-        lead: "削除すると元に戻せません。要らなくなっただけなら、行の「いらなくなった」なら戻せます。",
+        lead: "削除すると元に戻せません。あとで戻せるようにしておきたいなら、「いらなくなった」を使ってください。",
         options: [{
           value: "go",
           label: "削除する",
@@ -7449,12 +7449,12 @@
         // 変わらないので、下の一覧の切替へ誘導する。
         q("#inv_msg").textContent = (j && j.member)
           ? `追加しました（${roleLabel(j.member.role)}）。`
-          : "すでに共有ずみです。権限は下の一覧から切り替えられます。";
+          : "すでに共有ずみです。編集できるかどうかは、下の一覧で切り替えられます。";
         await loadMembers();
         await refresh();
       } catch (e) {
         q("#inv_msg").textContent = e.message === "user_not_found"
-          ? "そのメールアドレス・ユーザーIDのユーザーは見つかりませんでした（完全一致のみ）。"
+          ? "そのメールアドレス・ユーザーIDの人は見つかりませんでした。一字ずつ同じか確かめてください。"
           : apiErrorText(e, "追加できませんでした。");
       }
     };
@@ -7473,11 +7473,11 @@
     }
     function tripShareError(e) {
       if (e && e.message === "user_not_found") {
-        return "そのメールアドレス・ユーザーIDのユーザーは見つかりませんでした（完全一致のみ）。";
+        return "そのメールアドレス・ユーザーIDの人は見つかりませんでした。一字ずつ同じか確かめてください。";
       }
       if (e && e.message === "cannot_share_with_self") return "自分自身は追加できません。";
       if (e && e.body && e.body.message) return String(e.body.message);
-      return apiErrorText(e, "できませんでした。");
+      return apiErrorText(e, "うまくいきませんでした。");
     }
     async function tripShareCall(method, sub, body, done) {
       const path = `/api/trips/${encodeURIComponent(tripShareName)}/members${sub ? "/" + sub : ""}`;
@@ -7509,7 +7509,7 @@
             p.role === "editor" ? "閲覧のみにする" : "編集を許可"
           }</button><button class="rowbtn danger" data-ts-remove="${p.userId}">外す</button>`
           : !mine && p.me
-          ? `<button class="rowbtn danger" data-ts-leave="1">抜ける</button>`
+          ? `<button class="rowbtn danger" data-ts-leave="1">共有から抜ける</button>`
           : "";
         return `<div class="inv-row"><span>${esc(p.label)}${p.me ? "（自分）" : ""}</span><span class="inv-acts"><span class="role-badge${
           p.role === "editor" ? " editor" : ""
@@ -7544,7 +7544,7 @@
       tripShareCall("POST", "", { q: val, role }, (j) =>
         j && j.shared
           ? `共有しました（予約 ${j.shared}件）。`
-          : "共有ずみです。権限は下の一覧から切り替えられます。");
+          : "共有ずみです。編集できるかどうかは、下の一覧で切り替えられます。");
     };
 
     // ---- キャンセル規定フォーム（プリセット4つ + 期限つきの自由入力） ----
