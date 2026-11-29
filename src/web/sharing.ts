@@ -230,3 +230,43 @@ export async function lookupUser(kv: Deno.Kv, q: string): Promise<WebUser | null
   if (uidSchema.safeParse(query).success) return await findUserByUid(kv, query);
   return null;
 }
+
+/** A shared reservation its owner deleted, as the members still see it for 60 days. */
+export const goneSchema = z.object({
+  resvId: z.string(),
+  service: z.string(),
+  startsAt: z.string(),
+  trip: z.string().nullable(),
+  at: z.string(),
+  byName: z.string(),
+  reason: z.string().nullable(),
+});
+export type GoneReservation = z.infer<typeof goneSchema>;
+const GONE = "gone_in";
+const GONE_TTL_MS = 60 * 24 * 60 * 60 * 1000;
+
+/** Leaves a note in each member's ledger that the owner deleted a reservation shared with them. */
+export async function recordGone(
+  kv: Deno.Kv,
+  memberUserIds: string[],
+  gone: GoneReservation,
+): Promise<void> {
+  for (const memberUserId of memberUserIds) {
+    await kv.set([GONE, memberUserId, gone.resvId], gone, { expireIn: GONE_TTL_MS });
+  }
+}
+
+/** Deletions of reservations that were shared with `userId`, newest first, at most 60 days old. */
+export async function listGone(
+  kv: Deno.Kv,
+  userId: string,
+  nowIso: string,
+): Promise<GoneReservation[]> {
+  const since = Date.parse(nowIso) - GONE_TTL_MS;
+  const out: GoneReservation[] = [];
+  for await (const e of kv.list({ prefix: [GONE, userId] })) {
+    const parsed = goneSchema.safeParse(e.value);
+    if (parsed.success && Date.parse(parsed.data.at) >= since) out.push(parsed.data);
+  }
+  return out.sort((a, b) => b.at.localeCompare(a.at));
+}

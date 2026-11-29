@@ -52,7 +52,10 @@ export interface ApiReservation {
   ref?: string | null;
   fare?: string | null;
   opensAt?: string | null;
-  suggestion?: { action: "cancel" | "confirm"; byName: string; at: string } | null;
+  log?: { at: string; byName: string; what: string; note?: string | null }[];
+  suggestion?:
+    | { action: "cancel" | "confirm"; byName: string; at: string; note?: string | null }
+    | null;
   policy: WebPolicy;
   status: WebStatus;
   shared?: { ownerDisplayName: string; role: string };
@@ -95,8 +98,10 @@ export interface ModelReservation {
   fare: string | null;
   /** When booking opens (+09:00), for one not booked yet; null when not said. */
   opensAt: string | null;
-  /** A member's open proposal to the owner (cancel / confirm), or null. */
-  suggestion: { action: "cancel" | "confirm"; by: string; at: string } | null;
+  /** Who did what (the last 5, oldest first): 予約した・いらなくなった（理由）・提案 など. */
+  log: { at: string; by: string; what: string; note: string | null }[];
+  /** A member's open proposal to the owner (cancel / confirm) and why, or null. */
+  suggestion: { action: "cancel" | "confirm"; by: string; at: string; note: string | null } | null;
   /** What is still unsettled about this reservation, in words to relay. Empty when nothing is. */
   needsCheck: string[];
   policy: WebPolicy;
@@ -128,6 +133,20 @@ export interface ModelReservation {
 }
 
 const TOKYO = "Asia/Tokyo";
+
+/** The log's actions in the words the screen uses. */
+export const LOG_WORDS: Record<string, string> = {
+  created: "登録",
+  booked: "予約した",
+  confirmed: "確定",
+  dropped: "いらなくなった",
+  cancelled: "キャンセルした",
+  restored: "候補に戻した",
+  proposed_cancel: "取り消しを提案",
+  proposed_confirm: "確定を提案",
+  accepted: "提案を受けた",
+  declined: "提案を見送った",
+};
 
 const jstOfMs = (ms: number): string =>
   Temporal.Instant.fromEpochMilliseconds(ms).toZonedDateTimeISO(TOKYO).toString({
@@ -539,8 +558,19 @@ export function presentReservation(r: ApiReservation, nowMs: number): ModelReser
     ref: r.ref ?? null,
     fare: r.fare ?? null,
     opensAt: booked || r.opensAt == null ? null : jst(r.opensAt),
+    log: (r.log ?? []).slice(-5).map((e) => ({
+      at: jst(e.at),
+      by: e.byName,
+      what: LOG_WORDS[e.what] ?? e.what,
+      note: e.note ?? null,
+    })),
     suggestion: r.suggestion
-      ? { action: r.suggestion.action, by: r.suggestion.byName, at: jst(r.suggestion.at) }
+      ? {
+        action: r.suggestion.action,
+        by: r.suggestion.byName,
+        at: jst(r.suggestion.at),
+        note: r.suggestion.note ?? null,
+      }
       : null,
     needsCheck: needsCheck(r, booked, nowMs),
     policy: r.policy,

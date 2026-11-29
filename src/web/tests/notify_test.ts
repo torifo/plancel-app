@@ -103,6 +103,7 @@ async function putResv(
     fare: null,
     suggestion: null,
     opensAt: null,
+    log: [],
     policy,
     status,
     created_at: iso(NOW),
@@ -676,6 +677,7 @@ Deno.test("proposals: the owner is told once, by LINE when linked, and the next 
         byName: "@toriforiumu",
         at: iso(NOW),
         notifiedAt: null,
+        note: null,
       });
     }
     const sent: Sent[] = [];
@@ -696,6 +698,7 @@ Deno.test("proposals: the owner is told once, by LINE when linked, and the next 
       byName: "@toriforiumu",
       at: iso(NOW),
       notifiedAt: null,
+      note: null,
     });
     const pushed: { to: string; text: string }[] = [];
     assertEquals(await sweepSuggestionNotifications(withLine(makeDeps(kv, sent), pushed)), 1);

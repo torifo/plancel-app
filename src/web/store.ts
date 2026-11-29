@@ -42,6 +42,30 @@ export const webKindSchema = z.enum([
 ]);
 export type WebKind = z.infer<typeof webKindSchema>;
 
+/** One thing someone did to a reservation, kept so the family can see who did what and why. */
+export const webLogWhatSchema = z.enum([
+  "created",
+  "booked",
+  "confirmed",
+  "dropped",
+  "cancelled",
+  "restored",
+  "proposed_cancel",
+  "proposed_confirm",
+  "accepted",
+  "declined",
+]);
+export type WebLogWhat = z.infer<typeof webLogWhatSchema>;
+export const webLogEntrySchema = z.object({
+  at: z.string(),
+  by: z.string().nullable(),
+  byName: z.string(),
+  what: webLogWhatSchema,
+  note: z.string().nullable().default(null),
+});
+export type WebLogEntry = z.infer<typeof webLogEntrySchema>;
+const LOG_MAX = 30;
+
 export const webReservationSchema = z.object({
   id: z.string().min(1),
   plan: z.string().nullable(),
@@ -128,6 +152,8 @@ export const webReservationSchema = z.object({
   fare: z.string().nullable().default(null),
   /** When booking opens (タイムズカーは2週間前の同時刻から, a car park from 0:00 on a set day); only for one not booked yet. */
   opensAt: z.string().nullable().default(null),
+  /** Who did what, oldest first (at most 30). An unreadable list reads as empty. */
+  log: z.array(webLogEntrySchema).catch([]).default([]),
   /**
    * A member's proposal to the owner — cancel it, or confirm it (owner
    * 2026-11-13: how to recommend cancelling a booking someone invited you to).
@@ -139,6 +165,8 @@ export const webReservationSchema = z.object({
     byUserId: z.string(),
     byName: z.string(),
     at: z.string(),
+    /** Why, in the proposer's words (「いらなくなった」の理由). */
+    note: z.string().nullable().default(null),
     /** When the owner was told (the cron sweep), or null while not yet. */
     notifiedAt: z.string().nullable().default(null),
   }).nullable().default(null),
@@ -442,6 +470,7 @@ export async function createReservationWithEffects(
     // A known fare is kept under its one name, however it was typed.
     fare: findFare(input.fare)?.label ?? input.fare ?? null,
     opensAt: normalizeInstant(input.opensAt ?? null),
+    log: [],
     rank: null,
     suggestion: null,
     policy,
@@ -763,6 +792,23 @@ export async function markLost(
  * owner's). Nothing else changes — not the status, not who wrote it last:
  * a proposal is a note to the owner, not an edit.
  */
+/** Adds one entry to a reservation's log (oldest dropped past 30). Null when it is gone. */
+export async function appendLog(
+  kv: Deno.Kv,
+  token: string,
+  id: string,
+  entry: Omit<WebLogEntry, "note"> & { note?: string | null },
+): Promise<WebReservation | null> {
+  const cur = await getReservation(kv, token, id);
+  if (cur === null) return null;
+  const next: WebReservation = {
+    ...cur,
+    log: [...(cur.log ?? []), { ...entry, note: entry.note ?? null }].slice(-LOG_MAX),
+  };
+  await put(kv, token, next);
+  return next;
+}
+
 export async function setSuggestion(
   kv: Deno.Kv,
   ledger: string,

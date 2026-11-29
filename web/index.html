@@ -1680,6 +1680,34 @@
       border-bottom: 1px solid var(--lamp);
       box-shadow: var(--shadow);
     }
+    /* 記録（誰がいつ何をしたか） */
+    .lg {
+      margin-top: 8px;
+      font-size: calc(12px * var(--fs));
+      color: var(--ink-2);
+    }
+    .lg-title {
+      font-weight: 700;
+      margin-bottom: 2px;
+    }
+    .lg ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+    .lg li {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 8px;
+    }
+    .lg-when {
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .rail-item .whose {
+      color: var(--ink-2);
+      font-weight: 600;
+    }
     .pwa-update-bar.on {
       display: block;
       animation: slideIn .25s ease-out;
@@ -3441,6 +3469,14 @@
         <button class="x" id="pwaDismissUpdate" aria-label="このお知らせを閉じる">×</button>
       </div>
     </div>
+    <!-- 家族が別の端末で変えた内容（iPhone のホーム画面のアプリには再読み込みが無い）。 -->
+    <div class="pwa-update-bar" id="freshBar" role="status" aria-live="polite">
+      <div class="inner">
+        <div class="copy">家族が予約を更新しました。</div>
+        <button class="btn-primary" id="freshApply">最新にする</button>
+        <button class="x" id="freshDismiss" aria-label="このお知らせを閉じる">×</button>
+      </div>
+    </div>
 
     <div class="topbar">
       <div>
@@ -3789,6 +3825,7 @@
             <summary><span class="help-acc-t">家族との共有と、編集の権限</span><span class="i-chev" aria-hidden="true"></span></summary>
             <div class="help-acc-body">
               <p class="help-p">家族旅行は、旅行の見出しの<b>「共有」</b>から相手を追加すると、<b>その旅行の予約が全部</b>相手の台帳にも並びます。あとから足す予約も自動で共有され、相手が同じ旅行名で足した予約もこちらに並びます。旅行の人数もそろいます。</p>
+              <p class="help-p">共有された予約も「今日やること」に並びます（「〜さんの予約」と付きます）。開いた行の<b>「記録」</b>に、誰がいつ予約した・いらなくなった（理由）・提案したかが残ります。持ち主が共有していた予約を消すと、履歴の「消された共有の予約」に、誰が・いつ・理由が60日残ります。iPhone のホーム画面のアプリでは、家族が別の端末で変えると上に<b>「最新にする」</b>が出ます。</p>
               <p class="help-p">1件だけ見せたいときは、予約行の「招待」から、メールアドレスかユーザーID（完全一致）で相手を追加します。相手の台帳にもその予約が並び、期限のお知らせもそれぞれのLINEやメールに届きます。</p>
               <p class="help-p">招待するときに<b>「編集を許可する」</b>にチェックを入れると、相手も<b>候補グループ名・お店の名前・日時・金額・場所・キャンセル規定</b>を直せます。チェックしなければ閲覧のみです。あとから変えたくなったら、招待画面の一覧で「編集を許可」・「閲覧のみにする」を切り替えられます。</p>
               <p class="help-p"><b>確定・キャンセル・削除・招待はオーナーだけ</b>です。確定は候補グループ全体を動かし、削除は元に戻せないので、細かい直しを任せた相手には開いていません。編集を許可された方も、この4つはできません。</p>
@@ -4387,6 +4424,17 @@
     // 旅行の人数（何人で行くか。/api/reservations の trips）。src/web/trips.ts。
     let tripMeta = [];
     let tripShares = []; // 旅行ごとの共有（GET /api/reservations → tripShares）
+    let goneShared = []; // 共有されていて持ち主が消した予約（誰が・いつ・理由）
+    // 画面に出している台帳の中身の指紋。別の端末での変更を見つけてバーを出すのに使う。
+    let shownSig = "";
+    const ledgerSig = (j) =>
+      JSON.stringify([
+        (j.reservations || []).map((r) => [r.id, r.updated_at, r.status, (r.log || []).length, r.suggestion ? r.suggestion.at : ""])
+          .sort(),
+        j.trips || [],
+        (j.tripShares || []).map((t) => [t.name, t.people.length]),
+        (j.gone || []).length,
+      ]);
     let editingId = null;
     // 開いたときの規定（分けて取ったほかの予約にも、変えたときだけ同じ規定を入れる）。
     let formPolicyAtOpen = "";
@@ -5453,6 +5501,9 @@
         data = j.reservations;
         tripMeta = Array.isArray(j.trips) ? j.trips : [];
         tripShares = Array.isArray(j.tripShares) ? j.tripShares : [];
+        goneShared = Array.isArray(j.gone) ? j.gone : [];
+        shownSig = ledgerSig(j);
+        q("#freshBar").classList.remove("on");
         dataLoaded = true;
         loadError = null;
         // 運賃の規定（キャンセル料の段階に、運賃の補足と公式の出典を添える）。1回だけ読む。
@@ -5793,7 +5844,7 @@
         list.innerHTML =
           `<div class="empty"><h3>これからの予約はありません</h3><p class="hint" style="margin-bottom:0">${below}は下の履歴に残っています。新しい予約は右下の「＋」から登録できます。</p></div>`;
       }
-      if (finished.length || cancelled.length) {
+      if (finished.length || cancelled.length || goneShared.length) {
         const sections = [];
         if (finished.length) {
           sections.push(`<h3>終わった予約（${finished.length}件）</h3>
@@ -5809,6 +5860,21 @@
           sections.push(`<h3>キャンセル済み（${cancelled.length}件）</h3>
           <p class="hint">${hint}</p>
           ${cancelled.map(cancelledRowHtml).join("")}`);
+        }
+        // 共有されていて、持ち主が消した予約（オーナー 2026-11-29「誰が消したか」）。60日残る。
+        if (goneShared.length) {
+          sections.push(`<h3>消された共有の予約（${goneShared.length}件）</h3>
+          <p class="hint">共有されていた予約を、持ち主が台帳から消しました。60日たつと、ここからも消えます。</p>
+          ${
+            goneShared.map((g) => {
+              const st = startMs(g);
+              return `<div class="resv finished-row"><div><div class="name">${esc(g.service)}</div><div class="sub">${
+                Number.isNaN(st) ? "" : fmtDate(st) + " · "
+              }${esc(g.byName)}さんが ${fmtLogWhen(g.at)} に消しました${g.reason ? `（理由: ${esc(g.reason)}）` : ""}</div></div>${
+                g.trip ? `<div class="sub" style="align-self:center">旅行: ${esc(g.trip)}</div>` : ""
+              }</div>`;
+            }).join("")
+          }`);
         }
         list.innerHTML += `<div class="history-sec">${sections.join("")}</div>`;
       }
@@ -5864,8 +5930,27 @@
       document.querySelectorAll("[data-suggest]").forEach((b) =>
         b.onclick = () => {
           const path = `/api/reservations/${b.dataset.suggest}/suggest`;
-          if (b.dataset.act === "withdraw") act("DELETE", path);
-          else act("POST", path, { action: b.dataset.act });
+          if (b.dataset.act === "withdraw") return act("DELETE", path);
+          let note = null;
+          if (b.dataset.act === "cancel") {
+            note = askReason("いらなくなった理由（任意）。持ち主と共有している家族に見えます。");
+            if (note === null) return;
+          }
+          act("POST", path, { action: b.dataset.act, note });
+        }
+      );
+      // いらなくなった（自分の予約）: 取ってあるなら要キャンセル、まだ取っていない案なら見送り。理由は記録に残る。
+      document.querySelectorAll("[data-drop-own]").forEach((b) =>
+        b.onclick = () => {
+          const r = data.find((x) => x.id === b.dataset.dropOwn);
+          if (!r) return;
+          const what = unbooked(r)
+            ? "見送りにします（まだ予約していないので連絡は要りません）。"
+            : "要キャンセルにします。宿や店への取り消しの連絡はご自分でお願いします。";
+          if (!confirm(`「${r.service}」は${what}よろしいですか？`)) return;
+          const reason = askReason("いらなくなった理由（任意）。共有している家族にも見えます。");
+          if (reason === null) return;
+          act("POST", `/api/reservations/${r.id}/drop`, { reason });
         }
       );
       document.querySelectorAll("[data-accept]").forEach((b) =>
@@ -5887,8 +5972,17 @@
         g.onpointerdown = gripDown;
         g.onkeydown = gripKey;
       });
+      // 「予約した」: 分けて取った便の「予約する」は1つにまとめて出すので、id はカンマ区切りで来ることがある。
       document.querySelectorAll("[data-booked]").forEach((b) =>
-        b.onclick = () => act("PATCH", `/api/reservations/${b.dataset.booked}`, { booked: true })
+        b.onclick = async () => {
+          const idList = b.dataset.booked.split(",");
+          try {
+            for (const id of idList) await api("PATCH", `/api/reservations/${id}`, { booked: true });
+          } catch (e) {
+            failed(e);
+          }
+          await refresh();
+        }
       );
       document.querySelectorAll("[data-cancel]").forEach((b) =>
         b.onclick = () => act("POST", `/api/reservations/${b.dataset.cancel}/cancel`)
@@ -5907,16 +6001,18 @@
         b.onclick = () => {
           // キャンセル済みの「完全に削除」と同じハード削除なのに、こちらだけ戻せない
           // ことを言っていなかった。押される機会は履歴のほうが多い。
-          if (confirm("この予約を削除すると元に戻せません。よろしいですか？")) {
-            act("DELETE", `/api/reservations/${b.dataset.del}`);
-          }
+          if (!confirm("この予約を削除すると元に戻せません。よろしいですか？")) return;
+          const reason = askReason("消す理由（任意）。共有している家族の台帳に、誰が消したかと一緒に残ります。");
+          if (reason === null) return;
+          act("DELETE", `/api/reservations/${b.dataset.del}`, { reason });
         }
       );
       document.querySelectorAll("[data-del-hard]").forEach((b) =>
         b.onclick = () => {
-          if (confirm("完全に削除すると復元できません。よろしいですか？")) {
-            act("DELETE", `/api/reservations/${b.dataset.delHard}`);
-          }
+          if (!confirm("完全に削除すると復元できません。よろしいですか？")) return;
+          const reason = askReason("消す理由（任意）。共有している家族の台帳に、誰が消したかと一緒に残ります。");
+          if (reason === null) return;
+          act("DELETE", `/api/reservations/${b.dataset.delHard}`, { reason });
         }
       );
       document.querySelectorAll("[data-invite]").forEach((b) =>
@@ -5962,6 +6058,13 @@
       }</div>
         <div class="ract">${acts}</div></div>`;
     }
+    // 最後に誰が何をしたか（キャンセル済みの行に、いらなくなった理由と一緒に出す）。
+    function lastLogLine(r) {
+      const e = Array.isArray(r.log) && r.log.length ? r.log[r.log.length - 1] : null;
+      return e
+        ? `<div class="sub">${esc(e.byName)}さん: ${LOG_WORDS[e.what] || esc(e.what)}${e.note ? `（${esc(e.note)}）` : ""} · ${fmtLogWhen(e.at)}</div>`
+        : "";
+    }
     function cancelledRowHtml(r) {
       // 共有された予約はオーナーのもの: 復元も削除もサーバが 403 で弾くので出さない。
       // 履歴から消したいときの手段は「脱退」（自分の台帳から外れるだけ）。
@@ -5976,7 +6079,7 @@
         r.amount ? " · " + yen(r.amount) : ""
       }</div><span class="pill cancelled">${
         r.booked === false ? "見送り" : "キャンセル済み"
-      }</span>${shareTag}</div>
+      }</span>${shareTag}${lastLogLine(r)}</div>
         <div class="sub" style="align-self:center">${
 [r.trip ? "旅行: " + esc(r.trip) : "", r.plan ? "候補グループ: " + esc(r.plan) : ""].filter(Boolean)
           .join(" · ")
@@ -6080,8 +6183,12 @@
           }</button><button class="rowbtn" data-decline="${r.id}">そのままにする</button></div></div>`,
         );
       }
+      // 共有された予約も、家族に同じやることとして並べる（オーナー 2026-11-29「共有したんだから
+      // 見えないと」）。持ち主にしかできない操作のボタンは出さず、誰の予約かを添える。
+      const whose = (r) => r.shared ? `<div class="ds whose">${esc(r.shared.ownerDisplayName)}さんの予約</div>` : "";
+      const canWrite = (r) => !r.shared || r.shared.role === "editor";
       for (const r of active) {
-        if (r.shared || r.status !== "to_cancel") continue;
+        if (r.status !== "to_cancel") continue;
         const dl = freeDeadline(r);
         const a = actDeadline(r, now); // 無料か安く戻れる期限（もう高いなら無し）
         const label = a ? `◆${fmtDate(a.at)} まで` : (dl ? "今日中" : "早めに");
@@ -6094,16 +6201,22 @@
             }`
             : "金額未定");
         items.push(
-          `<div class="rail-item"><div class="lb">${label}</div><div class="tt"><b>${
-            esc(r.service)
-          }をキャンセル</b> ✂</div><div class="ds">${ds}</div><div class="btns"><button class="rowbtn act" data-cancel="${r.id}">✓ キャンセルした</button><button class="rowbtn" data-restore="${r.id}">↩ 候補に戻す</button></div></div>`,
+          r.shared
+            ? `<div class="rail-item soft"><div class="lb lamp">${label}</div><div class="tt"><b>${
+              esc(r.service)
+            }をキャンセル</b> ✂</div><div class="ds">${ds}</div>${whose(r)}<div class="ds">取り消しの連絡は${
+              esc(r.shared.ownerDisplayName)
+            }さんがします</div></div>`
+            : `<div class="rail-item"><div class="lb">${label}</div><div class="tt"><b>${
+              esc(r.service)
+            }をキャンセル</b> ✂</div><div class="ds">${ds}</div><div class="btns"><button class="rowbtn act" data-cancel="${r.id}">✓ キャンセルした</button><button class="rowbtn" data-restore="${r.id}">↩ 候補に戻す</button></div></div>`,
         );
       }
       // どれか1つに決める組（プランの候補・同じ夜の宿・同じ時間帯の便・同じ期間の
       // 駐車場）。決めどきが2日以内なら急ぎとして数える。
       const inDecision = new Set();
       for (const u of units) {
-        if (!undecided(u) || u.live.every((r) => r.shared)) continue;
+        if (!undecided(u)) continue;
         u.live.forEach((r) => inDecision.add(r.id));
         const dl = unitDeadline(u, now);
         const soon = dl && dl - now <= 2 * DAY;
@@ -6119,7 +6232,7 @@
       }
       // 分けて取ったが、人数分に足りない組。席を取り足すのは人の仕事なので、知らせる。
       for (const u of units) {
-        if (!u.short || u.short <= 0 || u.live.every((r) => r.shared)) continue;
+        if (!u.short || u.short <= 0) continue;
         items.push(
           `<div class="rail-item"><div class="lb">早めに</div><div class="tt"><b>${
             esc(u.title)
@@ -6131,7 +6244,7 @@
         );
       }
       for (const r of active) {
-        if (r.shared || r.status !== "candidate") continue;
+        if (r.status !== "candidate") continue;
         if (inDecision.has(r.id)) continue; // 「を決める」で既に出ている
         const a = actDeadline(r, now);
         if (!a || a.at - now > 2 * DAY) continue;
@@ -6148,25 +6261,40 @@
             esc(r.service)
           } を決める</b></div><div class="ds">${a.pct === 0 ? "無料" : cheapText(a)}で戻せるのは${
             today ? "今日" : fmtDate(dl)
-          }まで。${after}</div></div>`,
+          }まで。${after}</div>${whose(r)}</div>`,
         );
       }
+      const policySeen = new Set();
       for (const r of active) {
-        if (r.shared || !unknownPolicy(r) || r.status === "to_cancel" || unbooked(r)) continue;
+        if (!unknownPolicy(r) || r.status === "to_cancel" || unbooked(r)) continue;
+        // 分けて取った便は、規定も1つのやることにまとめる（開くと予約ごとに直せる）。
+        const ride = units.find((u) => u.ride && u.rows.some((x) => x.id === r.id));
+        if (ride && ride.rows.some((x) => x.id !== r.id && policySeen.has(x.id))) continue;
+        policySeen.add(r.id);
         items.push(
           `<div class="rail-item soft"><div class="lb muted">いつでも</div><div class="tt"><b>${
             esc(r.service)
-          } の規定を入れる</b></div><div class="ds">入れると期限を見張れます</div><div class="btns"><button class="rowbtn" data-edit="${r.id}">規定を入れる</button></div></div>`,
+          } の規定を入れる</b></div><div class="ds">入れると期限を見張れます</div>${whose(r)}${
+            canWrite(r) ? `<div class="btns"><button class="rowbtn" data-edit="${r.id}">規定を入れる</button></div>` : ""
+          }</div>`,
         );
       }
       // 決めたのに、まだ予約を取っていないもの。決めただけでは席も部屋も無い。
       // 受付の始まる日時があるもの（タイムズカーは返す2週間前から等）は、候補のままでも
       // 並べ、受付の前日までは急ぎに数えない。
+      // 分けて取った便・バス（ペア券を2組など）は、1つのやることにまとめる。
+      const toBookSeen = new Set();
       for (const r of active) {
-        if (r.shared || !unbooked(r)) continue;
+        if (!unbooked(r) || toBookSeen.has(r.id)) continue;
         const o = opensInfo(r, now);
         const decided = r.status === "confirmed";
         if (!decided && !(o && r.status === "candidate")) continue;
+        const ride = units.find((u) => u.ride && u.rows.some((x) => x.id === r.id));
+        const group = (ride ? ride.live : [r]).filter((x) => unbooked(x) && x.status === r.status);
+        group.forEach((x) => toBookSeen.add(x.id));
+        const parts = group.length > 1
+          ? `予約${group.length}件（${group.map((x) => x.people ? `${x.people}人` : "?").join("＋")}）· `
+          : "";
         const soon = !o || o.open || o.ms - now <= DAY;
         const lb = !o ? "早めに" : o.open ? "受付中" : `◆${fmtDate(o.ms)} ${hmOf(new Date(o.ms))}から`;
         const ds = !o
@@ -6177,7 +6305,11 @@
         items.push(
           `<div class="rail-item${soon ? "" : " soft"}"><div class="lb${soon ? "" : " lamp"}">${lb}</div><div class="tt"><b>${
             esc(r.service)
-          } を予約する</b></div><div class="ds">${ds}</div><div class="btns"><button class="rowbtn act" data-booked="${r.id}">予約した</button></div></div>`,
+          } を予約する</b></div><div class="ds">${parts}${ds}</div>${whose(r)}${
+            canWrite(r) && !viewingDemo
+              ? `<div class="btns"><button class="rowbtn act" data-booked="${group.map((x) => x.id).join(",")}">予約した</button></div>`
+              : ""
+          }</div>`,
         );
       }
       // 見出しの件数は「いま手を打つもの」＝キャンセル待ちと期限が目前の候補。
@@ -6531,6 +6663,33 @@
         : "";
       return `<div class="sch-box"><div class="sch-title">キャンセル料</div><ul class="sch-list">${rows}</ul>${foot}</div>`;
     }
+    const LOG_WORDS = {
+      created: "登録",
+      booked: "予約した",
+      confirmed: "確定",
+      dropped: "いらなくなった",
+      cancelled: "キャンセルした",
+      restored: "候補に戻した",
+      proposed_cancel: "取り消しを提案",
+      proposed_confirm: "確定を提案",
+      accepted: "提案を受けた",
+      declined: "提案を見送った",
+    };
+    const fmtLogWhen = (iso) => {
+      const ms = Date.parse(iso);
+      return Number.isNaN(ms) ? "" : `${fmtDate(ms)} ${hmOf(new Date(ms))}`;
+    };
+    // 誰がいつ何をしたか（新しい順に5件）。共有している人にも同じものが見える。
+    function logHtml(r) {
+      const log = Array.isArray(r.log) ? r.log : [];
+      if (!log.length) return "";
+      const rows = log.slice(-5).reverse().map((e) =>
+        `<li><span class="lg-when">${fmtLogWhen(e.at)}</span><span class="lg-what">${esc(e.byName)}さん: ${
+          LOG_WORDS[e.what] || esc(e.what)
+        }${e.note ? `（${esc(e.note)}）` : ""}</span></li>`
+      ).join("");
+      return `<div class="lg"><div class="lg-title">記録</div><ul>${rows}</ul></div>`;
+    }
     function rowHtml(r, inItem) {
       const now = Date.now(),
         start = startMs(r),
@@ -6606,7 +6765,9 @@
         const suggestBox = viewingDemo || !live ? "" : sg
           ? `<div class="sug-box"><span>${
             sg.mine ? "" : esc(sg.byName) + "さんが"
-          }${owner}さんに${sg.action === "cancel" ? "取り消し" : "確定"}を提案しています。</span>${
+          }${owner}さんに${sg.action === "cancel" ? "取り消し" : "確定"}を提案しています${
+            sg.note ? `（${esc(sg.note)}）` : ""
+          }。</span>${
             sg.mine ? `<button class="rowbtn" data-suggest="${r.id}" data-act="withdraw">提案を取り下げる</button>` : ""
           }</div>`
           : `<div class="sug-box"><span>確定と取り消しは${owner}さんが行います。提案すると${owner}さんに届きます。</span>${
@@ -6619,9 +6780,13 @@
           inItem ? "" : `<div class="name"><b>${esc(r.service)}</b>${cut}</div><div class="sub">${sub}</div>`
         }${locLink}<div class="share-tag">共有: ${
           esc(r.shared.ownerDisplayName)
-        }${canEdit ? "・編集可" : ""}</div>${shareTools}${suggestBox}</div>
+        }${canEdit ? "・編集可" : ""}</div>${shareTools}${suggestBox}${logHtml(r)}</div>
         <div>${track}${cap}</div>
-        <div class="ract"><button class="rowbtn" data-leave="${r.id}">脱退</button></div></div>`;
+        <div class="ract">${
+          canEdit && live && unbooked(r) && !viewingDemo
+            ? `<button class="rowbtn" data-booked="${r.id}">予約した</button>`
+            : ""
+        }<button class="rowbtn" data-leave="${r.id}">脱退</button></div></div>`;
       }
       // 自分の予約: 主操作は右端のボタン、副操作（招待・編集・削除）は名前下のリンク。
       let mainBtn = "";
@@ -6650,11 +6815,14 @@
       const cancelLink = r.status === "confirmed"
         ? `<span class="tl"><a data-cancel="${r.id}">キャンセルした</a></span>`
         : "";
-      const tools = `<div class="tools">${inviteLink}<span class="tl"><a data-edit="${r.id}">編集</a></span><span class="tl"><a data-del="${r.id}">削除</a></span>${cancelLink}</div>`;
+      const dropLink = (r.status === "candidate" || r.status === "confirmed") && !viewingDemo
+        ? `<span class="tl"><a data-drop-own="${r.id}">いらなくなった</a></span>`
+        : "";
+      const tools = `<div class="tools">${inviteLink}<span class="tl"><a data-edit="${r.id}">編集</a></span>${dropLink}<span class="tl"><a data-del="${r.id}">削除</a></span>${cancelLink}</div>`;
       const sgOwn = r.suggestion && !viewingDemo
         ? `<div class="sug-box"><span>${esc(r.suggestion.byName)}さんから${
           r.suggestion.action === "cancel" ? "取り消し" : "確定"
-        }の提案があります。</span><button class="rowbtn act" data-accept="${r.id}">${
+        }の提案があります${r.suggestion.note ? `（理由: ${esc(r.suggestion.note)}）` : ""}。</span><button class="rowbtn act" data-accept="${r.id}">${
           r.suggestion.action === "cancel" ? "要キャンセルにする" : "確定する"
         }</button><button class="rowbtn" data-decline="${r.id}">そのままにする</button></div>`
         : "";
@@ -6663,7 +6831,7 @@
         inItem ? "" : `<div class="name">${kindTag(r)}<b>${esc(r.service)}</b>${
           unbooked(r) ? `<span class="tent">未予約</span>` : ""
         }${cut}</div><div class="sub">${sub}</div>`
-      }${locLink}${tools}${sgOwn}${lookAlikeHtml(r)}</div>
+      }${locLink}${tools}${sgOwn}${lookAlikeHtml(r)}${logHtml(r)}</div>
         <div>${track}${cap}</div>
         <div class="ract">${mainBtn}</div></div>`;
     }
@@ -6693,6 +6861,11 @@
       act("POST", `/api/reservations/${id}/confirm`);
     }
 
+    // 理由を聞く（任意）。null＝やめた、""＝理由なし。200字まで（サーバと同じ）。
+    function askReason(message) {
+      const v = prompt(message, "");
+      return v === null ? null : v.trim().slice(0, 200);
+    }
     async function act(method, path, body) {
       try {
         await api(method, path, body);
@@ -9302,6 +9475,25 @@
     // × はこのページ読み込みの間だけ閉じる。localStorage などに残さないので、待機中の
     // Service Worker があれば次回アクセスでまた最上部に出る（更新の取りこぼし防止）。
     q("#pwaDismissUpdate").onclick = () => q("#pwaUpdateToast").classList.remove("on");
+    // 家族が別の端末で変えたかを、画面に戻ったときと、開いている間は1分ごとに確かめる。
+    // iPhone のホーム画面のアプリには再読み込みが無いので、上のバーから最新にする。
+    // 同じときに、アプリの新しい版も探す（見つかれば上の「新しいplancel」のバー）。
+    async function checkFresh() {
+      if (guestMode || !dataLoaded || document.visibilityState !== "visible") return;
+      serviceWorkerRegistration?.update().then(() => {
+        if (serviceWorkerRegistration.waiting) showAvailableUpdate(serviceWorkerRegistration);
+      }).catch(() => {});
+      try {
+        const j = await api("GET", "/api/reservations");
+        if (ledgerSig(j) !== shownSig) q("#freshBar").classList.add("on");
+      } catch (e) {}
+    }
+    setInterval(checkFresh, 60000);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") checkFresh();
+    });
+    q("#freshApply").onclick = () => refresh();
+    q("#freshDismiss").onclick = () => q("#freshBar").classList.remove("on");
     updateInstallButton();
 
     if ("serviceWorker" in navigator) {

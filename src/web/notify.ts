@@ -410,7 +410,7 @@ export async function sweepSuggestionNotifications(deps: NotifyDeps): Promise<nu
         const what = s.action === "cancel" ? "取り消し" : "確定";
         return `・${s.byName} さんが「${r.service}」${
           day ? `（${day}）` : ""
-        }の${what}を提案しています`;
+        }の${what}を提案しています${s.note ? `（理由: ${s.note}）` : ""}`;
       });
       const body = [
         "plancel: 共有している予約に提案が届いています",

@@ -27,6 +27,7 @@ const resv = (over: Partial<WebReservation>): WebReservation => ({
   fare: null,
   suggestion: null,
   opensAt: null,
+  log: [],
   policy: "free24",
   status: "confirmed",
   created_at: "2026-07-21T00:00:00.000Z",

@@ -202,6 +202,12 @@ const createInput = z.object({
 });
 
 const idInput = z.object({ id: z.string().min(1).describe("予約ID") });
+const REASON_DESC =
+  "理由（任意、200字まで）。ユーザーが言った「なぜ要らなくなったか」をそのまま短く。予約の記録（log）に残り、" +
+  "共有している家族にも見える";
+const reasonInput = idInput.extend({
+  reason: z.string().max(200).nullable().optional().describe(REASON_DESC),
+});
 
 const facilityInput = z.object({
   facility: z.string().min(1).max(100).describe(
@@ -401,7 +407,12 @@ async function request(
 async function fetchLedger(
   cfg: WebApiConfig,
 ): Promise<
-  { rows: ApiReservation[]; trips: TripMetaInput[]; tripShares: unknown[] } | McpTextResult
+  {
+    rows: ApiReservation[];
+    trips: TripMetaInput[];
+    tripShares: unknown[];
+    gone: unknown[];
+  } | McpTextResult
 > {
   const r = await request(cfg, "GET", "/api/reservations");
   if (!("res" in r)) return r;
@@ -410,11 +421,13 @@ async function fetchLedger(
     reservations?: ApiReservation[];
     trips?: TripMetaInput[];
     tripShares?: unknown[];
+    gone?: unknown[];
   };
   return {
     rows: Array.isArray(body?.reservations) ? body.reservations : [],
     trips: Array.isArray(body?.trips) ? body.trips : [],
     tripShares: Array.isArray(body?.tripShares) ? body.tripShares : [],
+    gone: Array.isArray(body?.gone) ? body.gone : [],
   };
 }
 
@@ -461,7 +474,8 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
       "trip を付けて confirmed: true・booked: false で登録すると toBook に並ぶ（日時は分かる範囲でよく、時刻が未定なら日付だけ）。" +
       "needsCheck は各予約でまだ決まっていない・確かめていないこと（要キャンセルの予約には「取り消しの連絡が要る」が出る）、trips は旅行ごとの日程と費用" +
       "（confirmedYen＝確定の合計、expectedYen＝未確定を含む見込みの最大）。tripShares は旅行ごと共有している相手" +
-      "（share_trip。people の role: owner＝共有した人、editor／viewer）",
+      "（share_trip。people の role: owner＝共有した人、editor／viewer）。各予約の log は誰がいつ何をしたか（予約した・" +
+      "いらなくなった＋理由・提案など）。gone は共有されていた予約のうち持ち主が消したもの（誰が・いつ・理由。60日）",
     inputSchema: listFilterSchema.passthrough(),
   }, async (args: unknown) => {
     const filter = listFilterSchema.safeParse(args ?? {});
@@ -470,9 +484,11 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
     if (!("rows" in ledger)) return ledger;
     const list = presentList(ledger.rows, filter.data, nowMsOf(cfg), ledger.trips);
     return textResult(
-      JSON.stringify(
-        ledger.tripShares.length > 0 ? { ...list, tripShares: ledger.tripShares } : list,
-      ),
+      JSON.stringify({
+        ...list,
+        ...(ledger.tripShares.length > 0 ? { tripShares: ledger.tripShares } : {}),
+        ...(ledger.gone.length > 0 ? { gone: ledger.gone } : {}),
+      }),
     );
   });
 
@@ -663,13 +679,17 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
   server.registerTool(
     "delete_reservation",
     {
-      description: "予約を完全に削除する（復元不可）",
-      inputSchema: idInput.passthrough(),
+      description:
+        "予約を完全に削除する（復元不可）。共有していた相手の台帳には、誰がいつ消したかと理由が60日残る。" +
+        "要らなくなっただけなら、削除より drop_reservation（要キャンセル・見送り）",
+      inputSchema: reasonInput.passthrough(),
     }, // deno-lint-ignore no-explicit-any
     (args: any) => {
-      const parsed = idInput.safeParse(args ?? {});
+      const parsed = reasonInput.safeParse(args ?? {});
       if (!parsed.success) return invalidArgs(parsed.error.issues);
-      return callApi(cfg, "DELETE", `/api/reservations/${parsed.data.id}`);
+      return callApi(cfg, "DELETE", `/api/reservations/${parsed.data.id}`, {
+        reason: parsed.data.reason ?? null,
+      });
     },
   );
 
@@ -865,6 +885,7 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
     action: z.enum(["cancel", "confirm", "withdraw"]).describe(
       '"cancel"＝取り消しを提案、"confirm"＝確定を提案、"withdraw"＝自分の提案を取り下げる',
     ),
+    note: z.string().max(200).nullable().optional().describe(REASON_DESC),
   });
   server.registerTool(
     "suggest_to_owner",
@@ -882,7 +903,10 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
       const path = `/api/reservations/${parsed.data.id}/suggest`;
       return parsed.data.action === "withdraw"
         ? callApi(cfg, "DELETE", path)
-        : callApi(cfg, "POST", path, { action: parsed.data.action });
+        : callApi(cfg, "POST", path, {
+          action: parsed.data.action,
+          note: parsed.data.note ?? null,
+        });
     },
   );
   const tripPeopleInput = z.object({
@@ -972,16 +996,18 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
     "drop_reservation",
     {
       description:
-        '人数より多く取ってある予約のうち1件を外す（一覧の overlaps の mode が "over" のとき）。自分の予約は' +
+        "要らなくなった予約を外す（画面の「いらなくなった」。人数より多く取ってある予約を外すときも）。自分の予約は" +
         "要キャンセル（まだ予約していない案なら見送り）になり、取り消しの連絡はユーザー自身が行う。共有された" +
-        "予約は持ち主への取り消しの提案になる（応答の suggested: true）。どれを外すかはユーザーが決めることなので、" +
-        "聞かずに呼ばない",
-      inputSchema: idInput.passthrough(),
+        "予約は持ち主への取り消しの提案になる（応答の suggested: true）。reason は記録に残り家族にも見える。" +
+        "どれを外すかはユーザーが決めることなので、聞かずに呼ばない",
+      inputSchema: reasonInput.passthrough(),
     }, // deno-lint-ignore no-explicit-any
     (args: any) => {
-      const parsed = idInput.safeParse(args ?? {});
+      const parsed = reasonInput.safeParse(args ?? {});
       if (!parsed.success) return invalidArgs(parsed.error.issues);
-      return callApi(cfg, "POST", `/api/reservations/${parsed.data.id}/drop`);
+      return callApi(cfg, "POST", `/api/reservations/${parsed.data.id}/drop`, {
+        reason: parsed.data.reason ?? null,
+      });
     },
   );
   server.registerTool("open_in_browser", {

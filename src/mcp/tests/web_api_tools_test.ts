@@ -673,13 +673,19 @@ Deno.test("web-api MCP: choose_reservation takes one stay over the others throug
 Deno.test("web-api MCP: suggest_to_owner proposes to the owner, or withdraws", async () => {
   const { calls, fetchFn } = scriptedApi(() => ({ status: 200, json: { ok: true } }));
   await withClient(fetchFn, async (client) => {
-    await client.callTool({ name: "suggest_to_owner", arguments: { id: "R7", action: "cancel" } });
+    await client.callTool({
+      name: "suggest_to_owner",
+      arguments: { id: "R7", action: "cancel", note: "バスで行ける" },
+    });
     await client.callTool({
       name: "suggest_to_owner",
       arguments: { id: "R7", action: "withdraw" },
     });
     assertEquals(calls.map((c) => [c.method, c.url, c.body]), [
-      ["POST", "https://plancel.test/api/reservations/R7/suggest", { action: "cancel" }],
+      ["POST", "https://plancel.test/api/reservations/R7/suggest", {
+        action: "cancel",
+        note: "バスで行ける",
+      }],
       ["DELETE", "https://plancel.test/api/reservations/R7/suggest", undefined],
     ]);
     const bad = await client.callTool({
@@ -704,6 +710,10 @@ Deno.test("web-api MCP: set_trip_people and drop_reservation reach the API", asy
       arguments: { trip: "別府 旅行", people: null },
     });
     await client.callTool({ name: "drop_reservation", arguments: { id: "R1" } });
+    await client.callTool({
+      name: "drop_reservation",
+      arguments: { id: "R2", reason: "日程変更" },
+    });
     assertEquals(calls.map((c) => [c.method, c.url, c.body]), [
       ["PUT", "https://plancel.test/api/trips/%E5%88%A5%E5%BA%9C%20%E6%97%85%E8%A1%8C", {
         people: 4,
@@ -711,7 +721,8 @@ Deno.test("web-api MCP: set_trip_people and drop_reservation reach the API", asy
       ["PUT", "https://plancel.test/api/trips/%E5%88%A5%E5%BA%9C%20%E6%97%85%E8%A1%8C", {
         people: null,
       }],
-      ["POST", "https://plancel.test/api/reservations/R1/drop", undefined],
+      ["POST", "https://plancel.test/api/reservations/R1/drop", { reason: null }],
+      ["POST", "https://plancel.test/api/reservations/R2/drop", { reason: "日程変更" }],
     ]);
     const { tools } = await client.listTools();
     const create = tools.find((t: { name: string }) => t.name === "create_reservation")!;

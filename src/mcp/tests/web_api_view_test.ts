@@ -39,6 +39,7 @@ function row(over: Partial<WebReservation> = {}): WebReservation {
     fare: null,
     suggestion: null,
     opensAt: null,
+    log: [],
     policy: "staged",
     status: "candidate",
     created_at: "2026-10-01T00:00:00.000Z",
@@ -517,6 +518,7 @@ Deno.test("view: the order of preference and an open proposal go out with the ro
         byName: "@toriforiumu",
         at: "2026-11-13T01:00:00.000Z",
         notifiedAt: null,
+        note: null,
       },
     }),
     NOW,
@@ -526,6 +528,7 @@ Deno.test("view: the order of preference and an open proposal go out with the ro
     action: "cancel",
     by: "@toriforiumu",
     at: "2026-11-13T10:00:00+09:00",
+    note: null,
   });
   assertEquals(owner.needsCheck.includes("@toriforiumu さんから取り消しの提案がある"), true);
   const plain = presentReservation(row(), NOW);
