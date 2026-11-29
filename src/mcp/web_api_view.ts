@@ -142,7 +142,7 @@ export const LOG_WORDS: Record<string, string> = {
   dropped: "いらなくなった",
   cancelled: "キャンセルした",
   restored: "候補に戻した",
-  proposed_cancel: "取り消しを提案",
+  proposed_cancel: "キャンセルを提案",
   proposed_confirm: "確定を提案",
   accepted: "提案を受け入れた",
   declined: "提案を見送った",
@@ -233,8 +233,8 @@ function needsCheck(r: ApiReservation, booked: boolean, nowMs: number): string[]
     const deadline = freeDeadlineMs(r.policy, r.startsAt);
     out.push(
       deadline === null
-        ? "取り消しの連絡が要る"
-        : `取り消しの連絡が要る（${jstOfMs(deadline).slice(0, 10)} まで無料）`,
+        ? "キャンセルの連絡が要る"
+        : `キャンセルの連絡が要る（${jstOfMs(deadline).slice(0, 10)} まで無料）`,
     );
   }
   if (!booked) out.push("まだ予約していない");
@@ -253,7 +253,7 @@ function needsCheck(r: ApiReservation, booked: boolean, nowMs: number): string[]
   if (r.kind === "stay" && r.endsAt == null) out.push("終了日（チェックアウト日）が未入力");
   if (r.kind === "parking" && r.endsAt == null) out.push("出庫日が未入力");
   if (r.suggestion) {
-    const what = r.suggestion.action === "cancel" ? "取り消し" : "確定";
+    const what = r.suggestion.action === "cancel" ? "キャンセル" : "確定";
     out.push(
       r.shared
         ? `${what}を持ち主に提案中（${r.suggestion.byName}）`

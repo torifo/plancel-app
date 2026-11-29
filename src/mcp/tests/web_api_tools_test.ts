@@ -504,7 +504,7 @@ Deno.test("web-api MCP: descriptions say how stages, plans and 要キャンセ�
     );
     assertStringIncludes(props.plan!.description, "同じプラン名の中で確定できるのは1件");
     const confirm = tool("confirm_reservation").description!;
-    assertStringIncludes(confirm, "お店に取り消しの連絡");
+    assertStringIncludes(confirm, "お店にキャンセルの連絡");
     assertStringIncludes(confirm, "cancel_reservation");
   });
 });

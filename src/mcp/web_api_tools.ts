@@ -257,7 +257,7 @@ const patchInput = z.object({
 });
 
 const ROLE_DESC =
-  '共有相手の権限: "viewer"（閲覧のみ・既定）/ "editor"（内容の編集も許可）。確定・キャンセル・削除・' +
+  '共有相手の権限: "viewer"（見るだけ・既定）/ "editor"（編集もできる）。確定・キャンセル・削除・' +
   "招待・権限変更はどちらの権限でもオーナー専用";
 
 const shareInput = z.object({
@@ -472,7 +472,7 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
       "いないもの（confirmed で booked: false。旅行のやること）。予約が取れたと聞いたら update_reservation で booked: true " +
       "にし、規定・金額も入れる。旅行でまだ取っていない予約（レンタカー・駐車場・店など）をユーザーが挙げたら、" +
       "trip を付けて confirmed: true・booked: false で登録すると toBook に並ぶ（日時は分かる範囲でよく、時刻が未定なら日付だけ）。" +
-      "needsCheck は各予約でまだ決まっていない・確かめていないこと（要キャンセルの予約には「取り消しの連絡が要る」が出る）、trips は旅行ごとの日程と費用" +
+      "needsCheck は各予約でまだ決まっていない・確かめていないこと（要キャンセルの予約には「キャンセルの連絡が要る」が出る）、trips は旅行ごとの日程と費用" +
       "（confirmedYen＝確定の合計、expectedYen＝未確定を含む見込みの最大）。tripShares は旅行ごと共有している相手" +
       "（share_trip。people の role: owner＝共有した人、editor／viewer）。各予約の log は誰がいつ何をしたか（予約した・" +
       "いらなくなった＋理由・提案など）。gone は共有されていた予約のうち持ち主が消したもの（誰が・いつ・理由。60日）",
@@ -563,7 +563,7 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
         "（不明のままだとキャンセル期限を見張れない）。" +
         "1つの便や宿を、人数や運賃ごとに別々に予約したとき（例: 家族4人で2席ずつ別々に購入）は、bookings に予約ごとの" +
         "people・amount・ref を並べて1回で登録する（予約ごとに1件ずつの記録になり、画面では1つの便の下に並ぶ）。" +
-        "1件にまとめて内訳をメモに書くと、別々の予約として取り消せない。1回の予約で全員分を取ったなら bookings は使わない。" +
+        "1件にまとめて内訳をメモに書くと、別々の予約としてキャンセルできない。1回の予約で全員分を取ったなら bookings は使わない。" +
         "既にある予約に、分けて取ったもう1件を足すときは、同じ service・startsAt でもう1件登録し、両方に people を入れる" +
         "（同じ便・同じ日で人数の入った予約は、画面で1つの便にまとまる）。" +
         "メモには、決まった欄に入らないことだけを書く",
@@ -619,7 +619,7 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
         "候補を確定する（「これに決めた」。予約がまだなら needsBooking が true で返るので、予約を取るよう伝える）。" +
         "同プランの他候補は、予約済みなら自動で要キャンセル（to_cancel）に、未予約ならそのまま外れ（cancelled）、" +
         "応答の affected に出る。" +
-        "要キャンセル＝お店に取り消しの連絡が必要な状態なので、ユーザーに連絡を促し、連絡が済んだと聞いたら " +
+        "要キャンセル＝お店にキャンセルの連絡が必要な状態なので、ユーザーに連絡を促し、連絡が済んだと聞いたら " +
         "cancel_reservation でキャンセル済みにする（勝手にキャンセル済みにしない）。" +
         "同プランに確定済みがあると invalid_transition になる。確定を差し替えるなら replace: true" +
         "（要キャンセルになっている予約も replace: true なら一度で確定に戻せる）",
@@ -641,7 +641,7 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
     [
       "cancel_reservation",
       "cancel",
-      "予約をキャンセル済みにする（お店への取り消しの連絡が済んだあとに呼ぶ。期限の見張りから外れる）",
+      "予約をキャンセル済みにする（お店へのキャンセルの連絡が済んだあとに呼ぶ。期限の見張りから外れる）",
     ],
     ["restore_reservation", "restore", "キャンセル済み/要キャンセルの予約を候補に復元する"],
   ];
@@ -827,7 +827,7 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
   });
   const mergeInput = z.object({
     keepId: z.string().min(1).describe(
-      "残す予約のID。自分の予約か、自分に共有されていて編集を許可されている予約",
+      "残す予約のID。自分の予約か、自分に共有されていて編集もできる予約",
     ),
     removeId: z.string().min(1).describe("まとめて消す予約のID。自分の予約に限る"),
   });
@@ -838,7 +838,7 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
         "同じ予約を別々に登録してしまった2件を1件にまとめる（家族がそれぞれ入れた場合など。一覧の " +
         "possibleDuplicates や、登録時の similar で見つかる）。keepId の予約を残し、そこに無い情報" +
         "（金額・規定・終了日・場所・メモ・予約した人など）を removeId から写してから、removeId を削除する。" +
-        "残す側の店名・状態（確定など）は変わらない。削除は取り消せないので、同じ予約かどうかと、どちらを" +
+        "残す側の店名・状態（確定など）は変わらない。削除は元に戻せないので、同じ予約かどうかと、どちらを" +
         "残すかを必ずユーザーに確かめてから呼ぶ。同じ宿を2部屋取っているなど、別の予約ならまとめない",
       inputSchema: mergeInput.passthrough(),
     }, // deno-lint-ignore no-explicit-any
@@ -865,8 +865,8 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
         "「要キャンセル」（まだ予約していない案は見送り）にする。外す方が確定済みでもそのまま呼べる（replace の" +
         "指定は要らない）。変えられるのは自分の予約だけで、共有されている" +
         "他の人の予約は変わらず、持ち主への提案になる（応答の needsOwner に、誰の予約に何を提案したかが出る。need が" +
-        " confirm なら確定、cancel なら取り消しの提案で、suggested: true なら持ち主に知らせが届く）。" +
-        "要キャンセルになった予約の取り消しの連絡はユーザー自身が行い、無料で取り消せる期限は一覧の" +
+        " confirm なら確定、cancel ならキャンセルの提案で、suggested: true なら持ち主に知らせが届く）。" +
+        "要キャンセルになった予約のキャンセルの連絡はユーザー自身が行い、無料でキャンセルできる期限は一覧の" +
         "その予約の freeUntil。affected と needsOwner を" +
         "必ずユーザーに伝える。どちらにするかはユーザーが決めることなので、聞かずに呼ばない。" +
         'overlaps の mode が "split"（分けて取った予約）の組には使わない（全部使う予約を要キャンセルにしてしまう）',
@@ -883,7 +883,7 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
   const suggestInput = z.object({
     id: z.string().min(1).describe("共有されている予約のID（一覧で shared が付いているもの）"),
     action: z.enum(["cancel", "confirm", "withdraw"]).describe(
-      '"cancel"＝取り消しを提案、"confirm"＝確定を提案、"withdraw"＝自分の提案を取り下げる',
+      '"cancel"＝キャンセルを提案、"confirm"＝確定を提案、"withdraw"＝自分の提案を取り下げる',
     ),
     note: z.string().max(200).nullable().optional().describe(REASON_DESC),
   });
@@ -891,7 +891,7 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
     "suggest_to_owner",
     {
       description:
-        "共有されている（他の人が持ち主の）予約に、取り消しか確定を提案する。確定・取り消しは持ち主だけができるので、" +
+        "共有されている（他の人が持ち主の）予約に、キャンセルか確定を提案する。確定・キャンセルは持ち主だけができるので、" +
         "提案は持ち主の台帳に印として残り、持ち主に LINE（未連携ならメール）で届く。予約そのものは変わらない。" +
         "自分の予約には使わない（そのまま confirm_reservation / cancel_reservation などで変えられる）。" +
         "どちらを提案するかはユーザーが決めることなので、聞かずに呼ばない",
@@ -997,8 +997,8 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
     {
       description:
         "要らなくなった予約を外す（画面の「いらなくなった」。人数より多く取ってある予約を外すときも）。自分の予約は" +
-        "要キャンセル（まだ予約していない案なら見送り）になり、取り消しの連絡はユーザー自身が行う。共有された" +
-        "予約は持ち主への取り消しの提案になる（応答の suggested: true）。reason は記録に残り家族にも見える。" +
+        "要キャンセル（まだ予約していない案なら見送り）になり、キャンセルの連絡はユーザー自身が行う。共有された" +
+        "予約は持ち主へのキャンセルの提案になる（応答の suggested: true）。reason は記録に残り家族にも見える。" +
         "どれを外すかはユーザーが決めることなので、聞かずに呼ばない",
       inputSchema: reasonInput.passthrough(),
     }, // deno-lint-ignore no-explicit-any

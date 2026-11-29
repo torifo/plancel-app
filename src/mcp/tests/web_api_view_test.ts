@@ -363,9 +363,9 @@ Deno.test("view: a day with no time is shown as a date, sorted last in its day, 
 
 Deno.test("view: a reservation waiting to be cancelled says so in needsCheck", () => {
   const v = presentReservation(row({ status: "to_cancel", policy: "free24" }), NOW);
-  assertEquals(v.needsCheck, ["取り消しの連絡が要る（2026-12-19 まで無料）"]);
+  assertEquals(v.needsCheck, ["キャンセルの連絡が要る（2026-12-19 まで無料）"]);
   const noPolicy = presentReservation(row({ status: "to_cancel", policy: "unknown" }), NOW);
-  assertEquals(noPolicy.needsCheck, ["取り消しの連絡が要る", "キャンセル規定が不明"]);
+  assertEquals(noPolicy.needsCheck, ["キャンセルの連絡が要る", "キャンセル規定が不明"]);
 });
 
 Deno.test("view: the list points out entries that may be the same booking, mine or shared", () => {
@@ -530,7 +530,7 @@ Deno.test("view: the order of preference and an open proposal go out with the ro
     at: "2026-11-13T10:00:00+09:00",
     note: null,
   });
-  assertEquals(owner.needsCheck.includes("@toriforiumu さんから取り消しの提案がある"), true);
+  assertEquals(owner.needsCheck.includes("@toriforiumu さんからキャンセルの提案がある"), true);
   const plain = presentReservation(row(), NOW);
   assertEquals([plain.rank, plain.suggestion], [null, null]);
 });

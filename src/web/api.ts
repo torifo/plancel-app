@@ -717,7 +717,7 @@ export async function handleWebApi(
         return json({ error: "invalid", message: "提案はありません" }, 400);
       }
       const proposal = `${cur.suggestion.byName}さんの${
-        cur.suggestion.action === "cancel" ? "取り消し" : "確定"
+        cur.suggestion.action === "cancel" ? "キャンセル" : "確定"
       }の提案${cur.suggestion.note ? `（${cur.suggestion.note}）` : ""}`;
       if (cur.suggestion.action === "cancel") {
         const affected = await markLost(kv, token, [id], ids, actor);
@@ -748,7 +748,7 @@ export async function handleWebApi(
             token,
             id,
             "declined",
-            `${was.byName}さんの${was.action === "cancel" ? "取り消し" : "確定"}の提案`,
+            `${was.byName}さんの${was.action === "cancel" ? "キャンセル" : "確定"}の提案`,
           );
         }
         mutated(id);
@@ -769,7 +769,7 @@ export async function handleWebApi(
       if (own !== null) {
         return json({
           error: "invalid",
-          message: "自分の予約は、提案せずにそのまま確定・取り消しできます",
+          message: "自分の予約は、提案せずにそのまま確定・キャンセルできます",
         }, 400);
       }
       const parsed = suggestSchema.safeParse(await readJson(req));

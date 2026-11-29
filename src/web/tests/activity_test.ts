@@ -108,7 +108,7 @@ Deno.test("log: いらなくなった keeps the reason — the owner's drop, the
     // Not booked yet, so dropping it is 見送り (cancelled) — nothing to call about.
     assertEquals(r.status, "cancelled");
     assertEquals(r.log.at(-1)?.what, "accepted");
-    assertEquals(r.log.at(-1)?.note, "父さんの取り消しの提案（バスで行けるので不要）");
+    assertEquals(r.log.at(-1)?.note, "父さんのキャンセルの提案（バスで行けるので不要）");
   });
 });
 

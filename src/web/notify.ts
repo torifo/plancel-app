@@ -407,7 +407,7 @@ export async function sweepSuggestionNotifications(deps: NotifyDeps): Promise<nu
       const lines = pending.map((r) => {
         const s = r.suggestion!;
         const day = shortDay(r.startsAt);
-        const what = s.action === "cancel" ? "取り消し" : "確定";
+        const what = s.action === "cancel" ? "キャンセル" : "確定";
         return `・${s.byName} さんが「${r.service}」${
           day ? `（${day}）` : ""
         }の${what}を提案しています${s.note ? `（理由: ${s.note}）` : ""}`;

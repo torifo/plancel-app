@@ -33,10 +33,10 @@ export interface FarePreset {
 
 const JAL = (key: string) => `https://www.jal.co.jp/jp/ja/dom/fare/rule/${key}/`;
 const CUTOFF =
-  "取り消しは出発20分前まで。料率は税抜運賃額に対するもの（台帳では支払額に掛けた近い値）";
+  "キャンセルは出発20分前まで。料率は税抜運賃額に対するもの（台帳では支払額に掛けた近い値）";
 const FREE_BEFORE = {
   policy: "none" as WebPolicy,
-  note: `出発前の取り消しは無料、出発後は税抜運賃額の約20%。${CUTOFF}`,
+  note: `出発前のキャンセルは無料、出発後は税抜運賃額の約20%。${CUTOFF}`,
 };
 const SAVER_55 = {
   policy: { stages: [{ h: 55 * 24, pct: 5 }, { h: 0, pct: 50 }] } as WebPolicy,
@@ -44,7 +44,7 @@ const SAVER_55 = {
 };
 const HALF = {
   policy: { stages: [{ h: 0, pct: 50 }] } as WebPolicy,
-  note: `出発前の取り消しは約50%、出発後は100%。${CUTOFF}`,
+  note: `出発前のキャンセルは約50%、出発後は100%。${CUTOFF}`,
 };
 const CHECKED = "2026-11-13";
 
@@ -57,7 +57,7 @@ export const FARE_PRESETS: FarePreset[] = [
   ["JAL 特定路線離島割引", "specificroute-flex", FREE_BEFORE],
   ["JAL セイバー", "saver", {
     policy: { stages: [{ h: 0, pct: 5 }] } as WebPolicy,
-    note: `出発前の取り消しは約5%、出発後は100%。${CUTOFF}`,
+    note: `出発前のキャンセルは約5%、出発後は100%。${CUTOFF}`,
   }],
   ["JAL スペシャルセイバー", "special-saver", SAVER_55],
   ["JAL 往復セイバー", "round-trip-saver", SAVER_55],
