@@ -2347,19 +2347,6 @@
       color: var(--safe-ink, var(--ink-2));
       font-weight: 600;
     }
-    /* 乗り継ぎの間（前の乗り物が着いてから、次が出るまで） */
-    .gap {
-      margin: -2px 0 8px calc(12px * var(--fs));
-      padding-left: 10px;
-      border-left: 2px dotted var(--line);
-      font-size: calc(12px * var(--fs));
-      color: var(--ink-2);
-    }
-    .gap.tight {
-      border-left-color: var(--danger-ink);
-      color: var(--danger-ink);
-      font-weight: 700;
-    }
     .trip-todo {
       width: 100%;
       font-size: calc(12.5px * var(--fs));
@@ -3749,7 +3736,7 @@
               <p class="help-p">4人で行くのに2人ずつしか取れなかった便のように、1つの便や宿を分けて予約したときは、追加・編集画面の「予約と料金」で「＋別に取った予約を足す」を押し、予約ごとに人数・金額・予約番号を入れます。台帳では1つの便の下に予約が並びます。旅行の人数より多いときや、同じ時間帯に別の便があるときは、警告つきの「比べる」囲みになります。人数・金額・予約番号・運賃は、メモに書かずにそれぞれの欄へ入れてください。</p>
               <p class="help-p">旅行は決めたけれど、まだ予約していないもの（レンタカー・駐車場・お店など）は、旅行の見出しの「＋予約項目を追加」→「これから予約するものを追加」から、名前と種類だけで足せます（日付は旅行の初日・時刻は未定で始まります）。同じボタンから、予約確認メールの貼り付けやスクショ・写真の読み取りでも、その旅行に入れられます。旅行の「予約がまだ」と「今日やること」に並ぶので、取ったら「予約した」を押し、金額と規定を入れてください。</p>
               <p class="help-p">タイムズカーの「返す日時の2週間前から」や駐車場の「○日0時から」のように、まだ予約を受け付けていないものは、「まだ予約していない」に印を付けると出る<b>「予約できるようになる日時」</b>に入れます。その日時の前日から「今日やること」に出ます。</p>
-              <p class="help-p">便・バス・列車は<b>到着時刻</b>、車は<b>返す時刻</b>も入れられます。入れると、次の乗り物までの<b>乗り継ぎの時間</b>が一覧に出て、30分を切るものは赤く目立ちます。</p>
+              <p class="help-p">便・バス・列車は<b>到着時刻</b>、車は<b>返す時刻</b>も入れられます。入れると、一覧の開始時刻の下に出ます。</p>
               <p class="help-p">貼り付け・スクショ・.ics・手動は、登録の前に確認画面が出ます。読み取りが外れていたら、その場で直してから登録してください。</p>
               <p class="help-p" id="helpWayMailNote" style="display:none"><b>転送だけは確認画面がありません。</b>メールが届いた時点で候補として並ぶので、あとから台帳で見て直してください。</p>
               <p class="help-p">このほか、LINEのトークにメール本文やスクリーンショットを送っても同じように読み取れます（→「お知らせ（LINE・メール）と連携」）。</p>
@@ -5322,7 +5309,7 @@
       end: "到着日",
       endNote: "任意・日をまたぐとき",
       endTime: "到着時刻",
-      endHint: "到着時刻を入れると、次の予約までの乗り継ぎの時間が一覧に出ます。到着日は、着くのが次の日以降のときだけ入れます。",
+      endHint: "到着日は、着くのが次の日以降のときだけ入れます。",
     };
     const KIND_FORM = {
       stay: {
@@ -5682,24 +5669,9 @@
       };
       const unitHtml = (u) =>
         u.type === "single" ? itemHtml(u.rows[0], false) : u.ride ? rideHtml(u) : altHtml(u);
-      // 乗り継ぎ: 前の便・バスが着く時刻から、次の乗り物が出るまで（2時間以内）。
-      // 30分を切るものは余裕が少ないとして目立たせる（到着口からの移動・荷物の受け取り）。
-      const RIDES = new Set(["flight", "train", "bus", "car"]);
-      const headOf = (u) => u.type === "single" ? u.rows[0] : u.ride ? (u.live[0] || u.rows[0]) : null;
-      const gapHtml = (a, b) => {
-        const x = a && headOf(a), y = headOf(b);
-        if (!x || !y || !(RIDES.has(x.kind) || RIDES.has(y.kind))) return "";
-        if ([x, y].some((r) => r.status === "to_cancel" || r.status === "cancelled")) return "";
-        const end = endTimeMs(x), start = startMs(y);
-        if (Number.isNaN(end) || Number.isNaN(start) || y.timeTentative) return "";
-        const min = Math.round((start - end) / 60000);
-        if (min < 0 || min > 120) return "";
-        const tight = min < 30;
-        return `<div class="gap${tight ? " tight" : ""}">乗り継ぎ ${min}分${tight ? " · 余裕が少ない" : ""}</div>`;
-      };
       const daysHtml = (us) => {
         const out = [];
-        let cur = null, buf = [], prev = null;
+        let cur = null, buf = [];
         const flush = () => {
           if (cur !== null) out.push(`<div class="day"><div class="day-head">${cur}</div>${buf.join("")}</div>`);
         };
@@ -5709,10 +5681,7 @@
             flush();
             cur = d;
             buf = [];
-            prev = null;
           }
-          buf.push(gapHtml(prev, u));
-          prev = u;
           buf.push(unitHtml(u));
         }
         flush();
