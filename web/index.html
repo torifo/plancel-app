@@ -2524,6 +2524,21 @@
     .trip-head .trip-note {
       width: 100%;
     }
+    .alt-btns {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 6px;
+      flex: 0 1 auto;
+    }
+    .alt-btns .rowbtn {
+      flex-shrink: 0;
+    }
+    .cmp-add {
+      display: flex;
+      justify-content: flex-end;
+      margin-bottom: 8px;
+    }
     .trip-btns {
       display: inline-flex;
       gap: 6px;
@@ -3989,6 +4004,7 @@
             <summary><span class="help-acc-t">家族との共有と、編集の権限</span><span class="i-chev" aria-hidden="true"></span></summary>
             <div class="help-acc-body">
               <p class="help-p">家族旅行は、旅行の見出しの<b>「共有」</b>から相手を追加すると、<b>その旅行の予約が全部</b>相手の台帳にも並びます。あとから足す予約も自動で共有され、相手が同じ旅行名で足した予約もこちらに並びます。旅行の人数もそろいます。</p>
+              <p class="help-p">「どれか1つ」の囲みや比べる画面の<b>「＋候補を足す」</b>から、その囲みに候補を足せます（種類・候補グループ名・旅行・日付が入った状態で開きます）。家族が足した候補も同じ囲みに並びます。</p>
               <p class="help-p">「今日やること」の右上の<b>×</b>から、どうするかを選べます（もう予約した・いらなくなった・あとで・出さない など）。理由は任意で残せます。外したものは下の「外しているやること」に並び、「戻す」で戻せます。あとで・出さないは自分の画面だけです。</p>
               <p class="help-p">共有された予約も「今日やること」に並びます（「〜さんの予約」と付きます）。開いた行の<b>「記録」</b>に、誰がいつ予約した・いらなくなった（理由）・提案したかが残ります。持ち主が共有していた予約を削除すると、履歴の「削除された共有の予約」に、誰が・いつ・理由が60日残ります。iPhone のホーム画面のアプリでは、家族がほかのスマホで変えると上に<b>「最新にする」</b>が出ます。</p>
               <p class="help-p">1件だけ見せたいときは、予約を開いて「招待」を押し、相手のメールアドレスかユーザーIDを正確に入れて追加します。相手の台帳にもその予約が並び、期限のお知らせもそれぞれのLINEやメールに届きます。</p>
@@ -5317,6 +5333,24 @@
       }
       return { lines, changes };
     }
+    // 「どれか1つ」の囲みに候補を足す: 種類・候補グループ名・旅行・日付を入れた状態で追加の画面を開く
+    // （本人 2026-11-30: 家族が「駐車場の比べるに羽田空港駐車場を足したい。どうすれば？」）。
+    function addToBox(key) {
+      const g = altUnits[key];
+      if (!g) return;
+      const base = g.live[0] || g.rows[0];
+      q("#compareOverlay").classList.remove("on");
+      openAdd({
+        kind: base.kind || null,
+        trip: g.trip || base.trip || null,
+        plan: g.kind === "plan" ? g.title : (base.plan || null),
+        startsAt: base.startsAt,
+        endsAt: base.endsAt || null,
+        timeTentative: !!base.timeTentative,
+        _inTrip: !!(g.trip || base.trip),
+        _addTo: g.title,
+      });
+    }
     function openCompare(key) {
       const g = altUnits[key];
       if (!g || g.live.length < 2) return;
@@ -5436,7 +5470,10 @@
       const span = fmtDate(Math.min(...ms)) +
         (lastEnd && lastEnd !== fmtDate(Math.min(...ms)) ? `〜${lastEnd}` : "");
       const shared = members.some((r) => r.shared);
-      q("#cmpBody").innerHTML =
+      const cmpAdd = !viewingDemo && ME && !ME.viewOnly
+        ? `<div class="cmp-add"><button class="rowbtn" data-alt-add="${esc(key)}">＋候補を足す</button></div>`
+        : "";
+      q("#cmpBody").innerHTML = cmpAdd +
         `<p class="hint" style="margin-bottom:0">${span} に${w.count}が${members.length}件あります。${
           over
             ? ` ${g.party}人${g.partyInferred ? "（推定）" : ""}に対して${g.total}人分あるので、${
@@ -5499,6 +5536,7 @@
         (shared
           ? `<p class="hint" style="margin:12px 0 0">確定とキャンセルは、それぞれの予約の持ち主が行います。共有された予約はこの画面からは変わりません。</p>`
           : "");
+      q("#cmpBody").querySelectorAll("[data-alt-add]").forEach((b) => b.onclick = () => addToBox(b.dataset.altAdd));
       q("#cmpBody").querySelectorAll("[data-drop]").forEach((b) =>
         b.onclick = () => {
           const r = members.find((x) => x.id === b.dataset.drop);
@@ -5793,7 +5831,7 @@
       buildUnits(active);
       renderRail(active, finished.length + cancelled.length, now);
       q("#planList").innerHTML = [...new Set(data.map((r) => r.plan).filter(Boolean))].map((p) =>
-        `<option value="${p}">`
+        `<option value="${esc(p)}">`
       ).join("");
       q("#tripList").innerHTML = [...new Set(data.map((r) => r.trip).filter(Boolean))].map((t) =>
         `<option value="${esc(t)}">`
@@ -5857,7 +5895,12 @@
             u.rows.some((r) => r.status === "confirmed") ? "決定済み" : `${u.rows.length}件`,
             u.rows.some((r) => r.status === "to_cancel" && !r.shared) ? "キャンセルの連絡が残っています" : "",
           ].filter(Boolean).join(" · ");
-        const btn = open ? `<button class="rowbtn" data-compare="${u.key}">比べる</button>` : "";
+        const canAddHere = !viewingDemo && ME && !ME.viewOnly;
+        const btn = (open || canAddHere)
+          ? `<span class="alt-btns">${open ? `<button class="rowbtn" data-compare="${esc(u.key)}">比べる</button>` : ""}${
+            canAddHere ? `<button class="rowbtn" data-alt-add="${esc(u.key)}">＋候補を足す</button>` : ""
+          }</span>`
+          : "";
         const hint = (u.sortable ? `<span class="alt-note">上ほど希望が高い · つまみで並べ替え</span>` : "") +
           // 人数が分からないと「どれか1つ」と読むしかない。分けて取った宿や便なら、人数で見分けられる。
           (u.mode === "choose" && open && (u.kind === "stay" || u.kind === "transport") &&
@@ -6212,6 +6255,7 @@
         g.onpointerdown = gripDown;
         g.onkeydown = gripKey;
       });
+      document.querySelectorAll("[data-alt-add]").forEach((b) => b.onclick = () => addToBox(b.dataset.altAdd));
       document.querySelectorAll("[data-todo-x]").forEach((b) =>
         b.onclick = () => openTodoSheet(todoSpecs.get(b.dataset.todoX))
       );
@@ -6499,7 +6543,7 @@
             dl ? `◆${fmtDate(dl)} まで` : "いつでも"
           }</div><div class="tt"><b>${esc(u.title)} ${
             u.mode === "over" ? `が${u.total - u.party}人分多い` : "を決める"
-          }</b></div><div class="ds">${names} ${u.mode === "over" ? "からどれを外すか" : "から1つに"}</div><div class="btns"><button class="rowbtn" data-compare="${u.key}">比べる</button></div></div>`,
+          }</b></div><div class="ds">${names} ${u.mode === "over" ? "からどれを外すか" : "から1つに"}</div><div class="btns"><button class="rowbtn" data-compare="${esc(u.key)}">比べる</button></div></div>`,
         );
       }
       // 分けて取ったが、人数分に足りない組。席を取り足すのは人の仕事なので、知らせる。
@@ -7952,7 +7996,9 @@
         ? (siblings.length || (r && r._addBooking)
           ? `${r.kind === "stay" ? "宿" : r.kind === "parking" ? "駐車場" : "便"}と予約を編集`
           : "予約を編集")
-        : (isPrefill ? "読み取り結果の確認" : (r && r._inTrip ? "予約項目を追加" : "予約を追加"));
+        : (isPrefill
+          ? "読み取り結果の確認"
+          : (r && r._addTo ? `「${r._addTo}」に候補を足す` : (r && r._inTrip ? "予約項目を追加" : "予約を追加")));
       q("#parseNote").style.display = isPrefill ? "block" : "none";
       q("#f_submit").textContent = isEdit ? "更新する" : "登録する";
       q("#kindRow").style.display = isEdit ? "none" : "flex";
