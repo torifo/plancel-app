@@ -114,7 +114,7 @@ Deno.test("trip share: the party size is the same for everyone", async () => {
     const ids = makeAuthIds();
     const { owner, member } = await family(kv, ids);
     await call(kv, ids, owner, "PUT", TRIP_PATH, { people: 4 });
-    await call(kv, ids, owner, "POST", `${TRIP_PATH}/members`, { q: "m@x.jp" });
+    await call(kv, ids, owner, "POST", `${TRIP_PATH}/members`, { q: "m@x.jp", role: "editor" });
     assertEquals((await list(kv, ids, member)).trips.map((t) => t.people), [4]);
     await call(kv, ids, member, "PUT", TRIP_PATH, { people: 3 });
     assertEquals((await list(kv, ids, owner)).trips.map((t) => t.people), [3]);
@@ -191,5 +191,17 @@ Deno.test("trip share: a deleted account leaves no trip share behind", async () 
     const rows: unknown[] = [];
     for await (const e of kv.list({ prefix: ["trip_member"] })) rows.push(e.key);
     assertEquals(rows, []);
+  });
+});
+
+Deno.test("trip share: a 見るだけ member's party size stays in their own ledger", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const { owner, member } = await family(kv, ids);
+    await call(kv, ids, owner, "PUT", TRIP_PATH, { people: 4 });
+    await call(kv, ids, owner, "POST", `${TRIP_PATH}/members`, { q: "m@x.jp", role: "viewer" });
+    await call(kv, ids, member, "PUT", TRIP_PATH, { people: 2 });
+    assertEquals((await list(kv, ids, member)).trips.map((t) => t.people), [2]);
+    assertEquals((await list(kv, ids, owner)).trips.map((t) => t.people), [4]);
   });
 });

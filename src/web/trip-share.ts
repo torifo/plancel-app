@@ -234,6 +234,9 @@ export async function setSharedTripPeople(
   if (user === null) return meta;
   const s = await findTripShare(kv, user.id, name);
   if (s === null) return meta;
+  // 「見るだけ」の人の人数は、その人の台帳だけ（ほかの人の台帳は変えない）。
+  const mine = s.group.members.find((m) => m.userId === user.id);
+  if (s.ownerUserId !== user.id && mine?.role !== "editor") return meta;
   for (const p of participants(s)) {
     if (p.userId === user.id) continue;
     const u = await getUser(kv, p.userId);

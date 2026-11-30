@@ -5120,6 +5120,17 @@
     // プランは「alt」の1単位にまとめ、それ以外は1件ずつ。組に入った予約のプランの
     // 兄弟（要キャンセルになったものなど）も同じ単位に入れ、別の場所に離さない。
     let units = [];
+    // 同じ便・同じ宿を分けて取った予約の番号（予約を作った順。共有している家族にも同じ番号）。
+    let bookingNos = new Map();
+    const bkNo = (r) => bookingNos.get(r.id) || null;
+    // 「予約2（2人・¥3,000）」— 同じ名前の行が並んでも、入れ間違いに見えないように。
+    const bkLabel = (r) => {
+      const b = bkNo(r);
+      if (!b) return "";
+      const bits = [r.people ? `${r.people}人` : "", r.amount != null ? yen(r.amount) : "", r.ref ? `予約番号 ${r.ref}` : ""]
+        .filter(Boolean);
+      return `予約${b.n}${bits.length ? ` · ${bits.join("・")}` : ""}`;
+    };
     let altUnits = {};
     const sortKey = (r) => {
       const ms = startMs(r);
@@ -5172,6 +5183,19 @@
         if (r.kind === "stay") return "stay";
         return null;
       };
+      // 番号は囲みに入るかどうかに関係なく、同じ名前・同じ日の生きている予約で振る。
+      const sameAll = {};
+      for (const r of rows) {
+        if (r.status !== "candidate" && r.status !== "confirmed") continue;
+        const k = lookKey(r);
+        if (k && kindOfSame(r)) (sameAll[k] = sameAll[k] || []).push(r);
+      }
+      bookingNos = new Map();
+      for (const rs of Object.values(sameAll)) {
+        if (rs.length < 2) continue;
+        [...rs].sort((x, y) => String(x.created_at).localeCompare(String(y.created_at)) || x.id.localeCompare(y.id))
+          .forEach((r, i) => bookingNos.set(r.id, { n: i + 1, total: rs.length }));
+      }
       const sameGroups = {};
       for (const r of rows) {
         if (taken.has(r.id) || (r.status !== "candidate" && r.status !== "confirmed")) continue;
@@ -5932,7 +5956,7 @@
         const spec = {
           key: `tripbook:${r.id}`,
           kind: "book",
-          title: `${r.service} を予約する`,
+          title: `${r.service}${bkNo(r) ? `（予約${bkNo(r).n}）` : ""} を予約する`,
           rows: [r],
           canBook: !r.shared || r.shared.role === "editor",
           shared: r.shared || null,
@@ -6001,10 +6025,12 @@
                 toBook.map((r) =>
                   `<li><span class="tb-when">${fmtDate(startMs(r))}</span><span class="tb-name">${kindTag(r)}${
                     esc(r.service)
-                  }${r.shared ? `<span class="tb-who">（${esc(r.shared.ownerDisplayName)}さん）</span>` : ""}${
+                  }${bkNo(r) ? `<span class="tb-who">（${esc(bkLabel(r))}）</span>` : ""}${r.shared ? `<span class="tb-who">（${esc(r.shared.ownerDisplayName)}さん）</span>` : ""}${
                     opensInfo(r, now) ? `<span class="tb-who">（${esc(opensInfo(r, now).text)}）</span>` : ""
                   }</span>${
-                    !r.shared && canAdd ? `<button class="rowbtn" data-booked="${r.id}">予約した</button>` : ""
+                    (!r.shared || r.shared.role === "editor") && canAdd
+                      ? `<button class="rowbtn" data-booked="${r.id}">予約した</button>`
+                      : ""
                   }${tripBookX(r)}</li>`
                 ).join("")
               }</ul>`
@@ -6522,9 +6548,16 @@
       const policySeen = new Set();
       for (const r of active) {
         if (!unknownPolicy(r) || r.status === "to_cancel" || unbooked(r)) continue;
-        // 分けて取った便は、規定も1つのやることにまとめる（開くと予約ごとに直せる）。
-        const ride = units.find((u) => u.ride && u.rows.some((x) => x.id === r.id));
-        if (ride && ride.rows.some((x) => x.id !== r.id && policySeen.has(x.id))) continue;
+        // 分けて取った便は、規定も1つのやることにまとめる（開くと予約ごとに直せる）。まとめるのは
+        // 同じ持ち主で、直せるかどうかも同じ予約だけ（混ぜると、直せない方が代表になってボタンが消える）。
+        if (policySeen.has(r.id)) continue;
+        const pride = units.find((u) => u.ride && u.rows.some((x) => x.id === r.id));
+        const sameHand = (x) =>
+          (x.shared ? x.shared.ownerDisplayName : "") === (r.shared ? r.shared.ownerDisplayName : "") &&
+          canWrite(x) === canWrite(r);
+        (pride ? pride.rows : [r])
+          .filter((x) => unknownPolicy(x) && x.status !== "to_cancel" && !unbooked(x) && sameHand(x))
+          .forEach((x) => policySeen.add(x.id));
         policySeen.add(r.id);
         pushTodo(
           { key: `policy:${r.id}`, kind: "policy", title: `${r.service} の規定を入れる`, r, canEdit: canWrite(r) },
@@ -6546,7 +6579,12 @@
         const decided = r.status === "confirmed";
         if (!decided && !(o && r.status === "candidate")) continue;
         const ride = units.find((u) => u.ride && u.rows.some((x) => x.id === r.id));
-        const group = (ride ? ride.live : [r]).filter((x) => unbooked(x) && x.status === r.status);
+        // まとめるのは同じ持ち主で、予約したと押せるかどうかも同じ予約だけ（押せない予約を巻き込まない）。
+        const group = (ride ? ride.live : [r]).filter((x) =>
+          unbooked(x) && x.status === r.status &&
+          (x.shared ? x.shared.ownerDisplayName : "") === (r.shared ? r.shared.ownerDisplayName : "") &&
+          canWrite(x) === canWrite(r)
+        );
         group.forEach((x) => toBookSeen.add(x.id));
         const parts = group.length > 1
           ? `予約${group.length}件（${group.map((x) => x.people ? `${x.people}人` : "?").join("＋")}）· `
@@ -6842,6 +6880,7 @@
       const endMsV = r.endsAt ? Date.parse(r.endsAt) : NaN;
       const endHm = Number.isNaN(endTimeMs(r)) ? "" : ` ${hmOf(new Date(endMsV))}`;
       const sub = [
+        bkNo(r) ? `予約${bkNo(r).n}` : "",
         !bad && !Number.isNaN(endMsV) && fmtDate(endMsV) !== fmtDate(start) ? `〜${fmtDate(endMsV)}${endHm}` : "",
         routeText(r),
         r.amount != null ? yen(r.amount) : "金額未定",
@@ -6866,6 +6905,7 @@
     // 親に書いてあるので、ここは予約で違うことだけ: 人数・金額・予約番号・運賃・状態・期限。
     function bookingHtml(r) {
       const top = [
+        bkNo(r) ? `予約${bkNo(r).n}` : "",
         r.amount ? `<b>${yen(r.amount)}</b>` : "金額未定",
         r.ref ? `予約番号 ${esc(r.ref)}` : "",
         r.shared ? `共有: ${esc(r.shared.ownerDisplayName)}` : "",

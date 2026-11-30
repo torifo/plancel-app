@@ -154,3 +154,26 @@ Deno.test("gone: deleting without a body still works and records no reason", asy
     assertEquals((await rows(kv, ids, member)).gone.map((g) => g.reason), [null]);
   });
 });
+
+Deno.test("shared rows carry everything the member's screen shows: times, opensAt, log, reason", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const { owner, member, id } = await family(kv, ids);
+    await call(kv, ids, owner, "PATCH", `/api/reservations/${id}`, {
+      endsAt: "2026-12-19T17:30:00+09:00",
+      opensAt: "2026-12-05T17:30:00+09:00",
+    });
+    await call(kv, ids, member, "POST", `/api/reservations/${id}/suggest`, {
+      action: "cancel",
+      note: "レンタカーにする",
+    });
+    const seen = (await call(kv, ids, member, "GET", "/api/reservations")).body.reservations
+      .find((r: { id: string }) => r.id === id);
+    assertEquals(seen.shared.role, "editor");
+    assertEquals(Date.parse(seen.endsAt), Date.parse("2026-12-19T17:30:00+09:00"));
+    assertEquals(Date.parse(seen.opensAt), Date.parse("2026-12-05T17:30:00+09:00"));
+    assertEquals(seen.suggestion.note, "レンタカーにする");
+    assertEquals(seen.suggestion.mine, true);
+    assertEquals(seen.log.map((e: { what: string }) => e.what), ["created", "proposed_cancel"]);
+  });
+});

@@ -607,18 +607,18 @@ export async function handleWebApi(
       throw error;
     }
     if (outcome) {
-      await logIt(token, id, "confirmed");
+      const logged = await logIt(token, id, "confirmed");
       mutated(outcome.reservation.id);
-      return json({ reservation: outcome.reservation, affected: outcome.affected });
+      return json({ reservation: logged ?? outcome.reservation, affected: outcome.affected });
     }
     return await memberGate(kv, user, id, "owner");
   }
   if (action === "cancel" && req.method === "POST") {
     const r = await cancelReservation(kv, token, id, ids, actor);
     if (r) {
-      await logIt(token, id, "cancelled");
+      const logged = await logIt(token, id, "cancelled");
       mutated(r.id);
-      return json({ reservation: r });
+      return json({ reservation: logged ?? r });
     }
     return await memberGate(kv, user, id, "owner");
   }
@@ -906,13 +906,13 @@ export async function handleWebApi(
   if (action === "restore" && req.method === "POST") {
     const r = await restoreReservation(kv, token, id, ids, actor);
     if (r) {
-      await logIt(token, id, "restored");
+      const logged = await logIt(token, id, "restored");
       mutated(r.id);
       // Back into a plan that has since been settled: allowed, but said.
       const settled = planAlreadyConfirmedWarning(
         r.plan === null ? null : await findConfirmedInPlan(kv, token, r.plan, r.id),
       );
-      return json({ reservation: r, ...settled });
+      return json({ reservation: logged ?? r, ...settled });
     }
     return await memberGate(kv, user, id, "owner");
   }
