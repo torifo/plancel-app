@@ -1844,6 +1844,10 @@
     .rail-off li b {
       color: var(--ink);
     }
+    /* 畳んだ「ほかのやること」。中身はふつうのやることのカード。 */
+    .rail-more[open] summary {
+      margin-bottom: 9px;
+    }
     /* 終わった操作のお知らせと「元に戻す」（下のナビの上） */
     .snack {
       position: fixed;
@@ -3726,7 +3730,7 @@
       </div>
 
       <div class="foot-note">
-        <p>予約は plancel のサーバ（Deno Deploy のデータベース）に保存しています。見られるのは、あなたと、あなたが招待した人だけです。</p>
+        <p>予約は plancel のサーバに保存しています。見られるのは、あなたと、あなたが招待した人だけです。</p>
         <details class="foot-more">
           <summary>保存先と安全について</summary>
           <ul>
@@ -3772,9 +3776,9 @@
             <div class="sec-h">プロフィール</div>
             <label>表示名（他の人と同じでも OK）</label>
             <input id="p_name" placeholder="例: たろう">
-            <label>ユーザーID（任意・半角英小文字のみ 6〜20文字・早い者勝ちで一意）</label>
+            <label>ユーザーID（任意・半角英小文字 6〜20文字・ほかの人が使っているものは使えません）</label>
             <input id="p_uid" placeholder="例: planceluser">
-            <div class="hint" style="margin:4px 0 0">設定しなくても利用できます。設定するとログインや、今後の「予約への招待」で相手に見つけてもらう際に使えて便利です。</div>
+            <div class="hint" style="margin:4px 0 0">設定しなくても使えます。設定すると、パスワードでログインするときにメールアドレスの代わりに使えるほか、共有や招待のときに相手がこの ID であなたを見つけられます。</div>
             <!-- 保存ボタンは保存する対象（プロフィール）の末尾・メール欄の上に置く
                  （オーナー 2026-07-27）。#profileSave は表示名・ユーザーID・下の
                  「別のログイン用メールアドレス」の3つをまとめて保存するので、メール欄を
@@ -3946,7 +3950,7 @@
                 <li id="helpWayMail" style="display:none"><b>📨 メールを転送する</b>：あなた専用の転送先アドレスに予約確認メールを転送すると、貼り付けなくても候補として台帳に並びます。アドレスは<b>「取り込む」の中の「📨 メールを転送する」</b>か、<b>マイページの「メールを転送して予約を取り込む」</b>で見られます（同じアドレスです）。他人に知られるとその人も予約を入れられるので、人が見える場所には書かないでください。</li>
                 <li><b>📷 スクショ・写真から読み取り</b>：予約画面やカレンダー画面の写真からも読み取れます。<b>TimeTreeはスクショが唯一の道です</b>（アプリから.icsを書き出せないため）。iPhoneのカレンダーも同じくスクショが確実です。</li>
                 <li><b>📅 .icsファイル</b>：Googleカレンダーなどから書き出した.icsを選ぶと、今後の予定をまとめて登録します。書き出せるのはパソコンのブラウザだけです。</li>
-                <li><b>✎ 手動で追加</b>：「＋手動で追加」から1件ずつ。読み取りが難しいときの最後の手段です。</li>
+                <li><b>✎ 手動で追加</b>：「＋手動で追加」から1件ずつ自分で入力します。読み取れないものや、まだ予約していないものに。</li>
               </ul>
               <p class="help-p">4人で行くのに2人ずつしか取れなかった便のように、1つの便や宿を分けて予約したときは、追加・編集画面の「予約と料金」で「＋別に取った予約を足す」を押し、予約ごとに人数・金額・予約番号を入れます。台帳では1つの便の下に予約が並びます。旅行の人数より多いときや、同じ時間帯に別の便があるときは、警告つきの「比べる」囲みになります。人数・金額・予約番号・運賃は、メモに書かずにそれぞれの欄へ入れてください。</p>
               <p class="help-p">旅行は決めたけれど、まだ予約していないもの（レンタカー・駐車場・お店など）は、旅行の見出しの「＋予約項目を追加」→「これから予約するものを追加」から、名前と種類だけで足せます（日付は旅行の初日・時刻は未定で始まります）。同じボタンから、予約確認メールの貼り付けやスクショ・写真の読み取りでも、その旅行に入れられます。旅行の「予約がまだ」と「今日やること」に並ぶので、取ったら「予約した」を押し、金額と規定を入れてください。</p>
@@ -4133,7 +4137,7 @@
           </div>
           <button type="button" class="btn-ghost bk-add" id="bkAdd">＋別に取った予約を足す</button>
           <div class="hint" id="bkHint" style="margin:4px 0 0">4人で行って2人ずつしか取れなかった便などは、予約ごとに行を足して人数・金額・予約番号を入れます。一覧では1つの便の下に並びます。人数が空なら全員分とみなします。</div>
-          <div class="hint" style="margin:4px 0 0">JAL の運賃を選ぶと、その運賃のキャンセル規定が下に入ります（違えば直せます）。</div>
+          <div class="hint" id="fareHint" style="margin:4px 0 0">JAL の運賃を選ぶと、その運賃のキャンセル規定が下に入ります（違えば直せます）。</div>
         <label>キャンセル料</label>
         <div class="pol-modes" id="polModes">
           <button type="button" class="pol-mode" data-pol="unknown">不明（あとで）</button>
@@ -4200,7 +4204,7 @@
       <div class="modal">
         <div class="modal-head"><h3 id="importTitle">予約を取り込む</h3><button class="x" data-close>×</button></div>
         <p class="hint"
-          style="margin-bottom:14px">お持ちの予約情報をそのまま使えます。手入力は最後の手段です。</p>
+          style="margin-bottom:14px">お持ちの予約情報をそのまま使えます。読み取れないものは自分で入力できます。</p>
         <div class="import-opt" data-imp="mail">
           <div class="t">📧 予約確認メールを貼り付け</div>
           <div
@@ -4233,7 +4237,7 @@
         <div class="import-opt" data-imp="photo">
           <div class="t">📷 スクショ・写真から読み取り</div>
           <div
-            class="d">予約画面やカレンダー画面のスクリーンショットを AI（vision）が読み取り、確認してから登録します。</div>
+            class="d">予約画面やカレンダー画面のスクリーンショットを AI が読み取り、確認してから登録します。</div>
         </div>
         <!-- 旅行の「＋予約項目を追加」から開いたときだけ出す（#importOverlay.in-trip）。 -->
         <div class="import-opt trip-only" data-imp="tobook">
@@ -4242,12 +4246,12 @@
             class="d">レンタカー・駐車場・お店など、行くと決めてこれから予約するものを、名前と種類だけで追加します。旅行の「予約がまだ」に並びます。</div>
         </div>
         <div class="import-opt" data-imp="cal-sync">
-          <div class="t">🔄 カレンダーと自動連携（逆方向）</div>
+          <div class="t">🔄 予約をカレンダーに表示する</div>
           <div
-            class="d">取り込みではなく出力：確定した予約を Google カレンダーや iPhone のカレンダーに自動で表示します。設定は1回だけ。</div>
+            class="d">取り込みとは逆に、確定した予約を Google カレンダーや iPhone のカレンダーに自動で表示します。設定は1回だけ。</div>
         </div>
         <div
-          class="import-manual"><a id="manualLink">✎ 手動でまとめて入力する（最後の手段）</a></div>
+          class="import-manual"><a id="manualLink">✎ 自分で入力する</a></div>
       </div>
     </div>
 
@@ -6091,18 +6095,35 @@
         }${bookList}</div>`;
       };
       const tripNames = [...new Set(units.map((u) => u.trip).filter(Boolean))];
-      const blocks = tripNames.map((t) => {
-        const us = units.filter((u) => u.trip === t);
-        return `<section class="trip">${tripHead(t, us)}${daysHtml(us)}</section>`;
-      });
-      const others = units.filter((u) => !u.trip);
-      if (others.length) {
+      // 旅行と、旅行に入っていない予約を日付の順に並べる。前は旅行に入っていない予約を
+      // いつも最後にまとめていたので、旅行より前の歯医者や食事が旅行の下に埋もれていた。
+      // 旅行は最初の予約の日で並び、その間にある予約をひとかたまりずつ挟む。
+      const blocks = [];
+      let loose = [];
+      const flushLoose = () => {
+        if (!loose.length) return;
         blocks.push(
           `<section class="loose">${
             tripNames.length ? `<h3 class="sec-title">旅行に入っていない予約</h3>` : ""
-          }${daysHtml(others)}</section>`,
+          }${daysHtml(loose)}</section>`,
         );
+        loose = [];
+      };
+      const tripDone = new Set();
+      const unread = units.filter((u) => !Number.isFinite(u.start) && !u.trip);
+      for (const u of units) {
+        if (!u.trip) {
+          if (Number.isFinite(u.start)) loose.push(u);
+          continue;
+        }
+        if (tripDone.has(u.trip)) continue;
+        tripDone.add(u.trip);
+        flushLoose();
+        const us = units.filter((x) => x.trip === u.trip);
+        blocks.push(`<section class="trip">${tripHead(u.trip, us)}${daysHtml(us)}</section>`);
       }
+      loose.push(...unread); // 日時が読めない予約はいちばん下
+      flushLoose();
       list.innerHTML = blocks.join("");
       // 台帳が空でも履歴があるなら「まだ予約がありません」の案内は出ていない。
       // 何も言わないと読み込み失敗のように見えるので、空である理由を書く。
@@ -6456,6 +6477,8 @@
       ).join("");
     }
     // やることレール: 要キャンセル → プランの決めどき → 規定の補完 → 処理済み
+    // 今日やることの「ほかのやること」を開いているか（描き直しても開いたままにする）。
+    let railMoreOpen = false;
     function renderRail(active, doneCount, now) {
       if (!dataLoaded) {
         q("#todoCount").textContent = loadError === null ? "読み込み中" : "—";
@@ -6606,10 +6629,10 @@
           .forEach((x) => policySeen.add(x.id));
         policySeen.add(r.id);
         pushTodo(
-          { key: `policy:${r.id}`, kind: "policy", title: `${r.service} の規定を入れる`, r, canEdit: canWrite(r) },
+          { key: `policy:${r.id}`, kind: "policy", title: `${r.service} のキャンセル規定を入れる`, r, canEdit: canWrite(r) },
           `<div class="rail-item soft"><div class="lb muted">いつでも</div><div class="tt"><b>${
             esc(r.service)
-          } の規定を入れる</b></div><div class="ds">入れると期限を見張れます</div>${whose(r)}${
+          } のキャンセル規定を入れる</b></div><div class="ds">入れると、無料でキャンセルできる期限を見張れます</div>${whose(r)}${
             canWrite(r) ? `<div class="btns"><button class="rowbtn" data-edit="${r.id}">規定を入れる</button></div>` : ""
           }</div>`,
         );
@@ -6667,8 +6690,23 @@
       // 「0件」とだけ出すと食い違って見えるので、並んでいる数も書く。
       const todo = items.filter((h) => !h.includes("rail-item soft")).length;
       q("#todoCount").textContent = items.length > todo
-        ? `急ぎ ${todo}件 / ${items.length}件`
+        ? `急ぎ ${todo}件 / 全${items.length}件`
         : `${todo}件`;
+      // 並びは「急ぎ → 日時の決まったもの → いつでも」。種類ごとに足していたので、
+      // 「早めに」の予約が「いつでも」の規定の後ろ（7枚目）に埋もれていた。同じ段の中は
+      // 足した順のまま（安定ソート）。
+      const railRank = (h) =>
+        !h.includes("rail-item soft") ? 0 : /<div class="lb[^"]*">\u25c6/.test(h) ? 1 : 2;
+      items.sort((x, y) => railRank(x) - railRank(y));
+      // スマホでは今日やることが台帳の上に来るので、7枚並ぶと旅行まで2画面分ある。
+      // 急ぎは全部、ほかは合わせて3枚まで出し、残りは畳む（1件だけなら畳まない）。
+      const shown = Math.max(3, todo);
+      const rest = items.length - shown >= 2 ? items.splice(shown) : [];
+      const moreHtml = rest.length
+        ? `<details class="rail-off rail-more"${railMoreOpen ? " open" : ""}><summary><span>ほかのやること ${rest.length}件</span><span class="ro-more">見る</span></summary>${
+          rest.join("")
+        }</details>`
+        : "";
       // ボトムナビの「終了」＝履歴（終わった予約＋キャンセル済み）の件数。ラベルだけ
       // 先に「終了」を名乗っていて、中身はキャンセル済みしか無かった。0件のときは
       // 飛び先の節そのものが描かれないので、押せるように見せない（.off ＋
@@ -6692,8 +6730,11 @@
           ).join("")
         }</ul></details>`
         : "";
-      q("#rail").innerHTML = (items.length ? items.join("") : railIdleHtml(active, now)) + offHtml +
+      q("#rail").innerHTML = (items.length ? items.join("") : railIdleHtml(active, now)) + moreHtml + offHtml +
         `<div class="rail-done">終了 ${doneCount}件</div>`;
+      // 開いたまま操作すると描き直しで閉じてしまうので、開け閉めを覚えておく。
+      const more = q("#rail .rail-more");
+      if (more) more.ontoggle = () => railMoreOpen = more.open;
     }
     // 日付の境目で数える残り日数（時刻差ではないので「あと0日」が出ない）
     const dayStart = (ms) => new Date(ms).setHours(0, 0, 0, 0);
@@ -7987,6 +8028,8 @@
       const on = SPLIT_KINDS.has(q("#f_kind").value);
       q("#bkAdd").style.display = on ? "" : "none";
       q("#bkHint").style.display = on ? "" : "none";
+      // 運賃から規定を入れられるのは飛行機だけ。宿や食事で JAL の話をしない。
+      q("#fareHint").style.display = q("#f_kind").value === "flight" ? "" : "none";
     }
     // 同じ便・同じ宿を分けて取った、ほかの予約（一覧で入れ子にまとまっているもの）。
     // 書き換えられるもの（自分の予約か、編集できるように共有された予約）だけ。
@@ -8038,7 +8081,9 @@
           String(d.getDate()).padStart(2, "0")
         }`
         : "";
-      q("#f_time").value = d
+      // 新しく足すときの時刻は空で開く。前は開いた時刻（14:48 など）が入っていて、
+      // 気づかずに登録するとその時刻の予約になっていた。日付は1週間後のまま。
+      q("#f_time").value = d && r && r.startsAt
         ? `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
         : "";
       // 終了日は「日」だけ見せる（判定に使うのは日だけ — finishedAt）。読み取れて
@@ -8109,7 +8154,7 @@
       const ov = q("#importOverlay");
       ov.classList.toggle("in-trip", importTrip !== null);
       q("#importTitle").textContent = importTrip ? "予約項目を追加" : "予約を取り込む";
-      q("#manualLink").textContent = importTrip ? "✎ 手で入力する" : "✎ 手動でまとめて入力する（最後の手段）";
+      q("#manualLink").textContent = "✎ 自分で入力する";
       ov.classList.add("on");
     }
     function closeAll() {
@@ -8251,7 +8296,8 @@
         alert(`メモは${NOTES_MAX}字までです（いま${notes.length}字）。人数・金額・予約番号・運賃・規定は、それぞれの欄に入れてください。`);
         return;
       }
-      const timeTentative = q("#f_tentative").checked;
+      // 時刻を入れずに登録したら、仮の時刻（18:00）で置くので「仮」の印も付ける。
+      const timeTentative = q("#f_tentative").checked || !q("#f_time").value;
       const booked = !q("#f_unbooked").checked;
       const opensDate = q("#f_opens_date").value;
       const opensAt = !booked && opensDate
