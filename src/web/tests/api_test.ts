@@ -1070,3 +1070,42 @@ Deno.test("web api: notes are kept to 200 characters on write, and a longer stor
     assertEquals([after.notes.length, after.amount], [300, 9000]);
   });
 });
+
+Deno.test("web api: a past trip's confirmed reservation in a same-named group does not block the next trip", async () => {
+  await withKv(async (kv) => {
+    const ids = makeIds(); // 時計は 2026-07-16
+    const mk = (service: string, startsAt: string, confirmed: boolean) =>
+      handleWebApi(
+        kv,
+        reqOf("POST", "/api/reservations", "t", {
+          plan: "羽田の駐車場",
+          service,
+          startsAt,
+          policy: "unknown",
+          confirmed,
+        }),
+        ids,
+      );
+    await mk("先月の羽田P2", "2026-06-20T08:30:00+09:00", true); // 前の旅行で決めた駐車場（もう終わった）
+    const a = await (await mk("来月の羽田P2", "2026-08-20T08:30:00+09:00", false)).json();
+    assertEquals(a.planAlreadyConfirmed ?? null, null);
+    const b =
+      (await (await mk("来月のタイムズ", "2026-08-20T08:30:00+09:00", false)).json()).reservation;
+
+    const res = await handleWebApi(
+      kv,
+      reqOf("POST", `${BASE}/${a.reservation.id}/confirm`, "t"),
+      ids,
+    );
+    assertEquals(res.status, 200);
+
+    const list =
+      (await (await handleWebApi(kv, reqOf("GET", "/api/reservations", "t"), ids)).json())
+        .reservations;
+    const st = (s: string) => list.find((r: { service: string }) => r.service === s).status;
+    assertEquals(st("先月の羽田P2"), "confirmed"); // 過去の決定は書き換えない
+    assertEquals(st("来月の羽田P2"), "confirmed");
+    assertEquals(st("来月のタイムズ"), "to_cancel");
+    assertEquals(b.status, "candidate");
+  });
+});

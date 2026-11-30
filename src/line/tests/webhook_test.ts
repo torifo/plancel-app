@@ -621,7 +621,7 @@ Deno.test("webhook: unrecognised SHORT text -> command list, no ParseJob", async
     assertEquals(result.handled, ["web:unknown-command"]);
     const msg = replies[0]?.messages[0];
     const body = msg?.text ?? "";
-    assertStringIncludes(body, "コマンドとして読み取れませんでした");
+    assertStringIncludes(body, "その言葉には返事ができませんでした。送れる言葉は次のとおりです。");
     assertStringIncludes(body, "確認／締切／今日／今週／連携／使い方");
     assertStringIncludes(body, "https://plancel-app.torifo.deno.net/#import");
     // NOT the parse-failure dead end, and the parsers were never reached.

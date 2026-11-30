@@ -346,11 +346,14 @@ export async function findConfirmedInPlan(
   token: string,
   plan: string,
   excludeId: string | null = null,
+  nowMs: number | null = null,
 ): Promise<WebReservation | null> {
   for await (const e of kv.list<WebReservation>({ prefix: prefix(token) })) {
     const parsed = webReservationSchema.safeParse(e.value);
     if (!parsed.success) continue;
     const r = parsed.data;
+    // 日が過ぎた確定（前の旅行の「羽田の駐車場」など）は、同じ名前でも今の組の決定ではない。
+    if (nowMs !== null && isFinished(r, nowMs)) continue;
     if (r.plan === plan && r.status === "confirmed" && r.id !== excludeId) return r;
   }
   return null;
@@ -486,7 +489,13 @@ export async function createReservationWithEffects(
     return {
       reservation: r,
       affected: [],
-      planAlreadyConfirmed: r.plan === null ? null : await findConfirmedInPlan(kv, token, r.plan),
+      planAlreadyConfirmed: r.plan === null ? null : await findConfirmedInPlan(
+        kv,
+        token,
+        r.plan,
+        null,
+        Temporal.Instant.from(now).epochMilliseconds,
+      ),
     };
   }
   try {
@@ -637,6 +646,8 @@ export async function confirmReservationWithEffects(
           parsedGuarded.success &&
           parsedGuarded.data.plan === cur.plan &&
           parsedGuarded.data.status === "confirmed" &&
+          // 前の旅行で同じ候補グループ名を使って確定した予約（もう日が過ぎた）は止めない。
+          !isFinished(parsedGuarded.data, nowMs) &&
           !replace
         ) {
           throw blocked(cur.plan, parsedGuarded.data);
@@ -649,6 +660,8 @@ export async function confirmReservationWithEffects(
         const parsed = webReservationSchema.safeParse(entry.value);
         if (!parsed.success || parsed.data.id === id || parsed.data.plan !== cur.plan) continue;
         if (parsed.data.status === "confirmed") {
+          // 日が過ぎた確定は前の旅行のもの。止めないし、入れ替えもしない（過去の事実は書き換えない）。
+          if (isFinished(parsed.data, nowMs)) continue;
           if (!replace) throw blocked(cur.plan, parsed.data);
           // Replacing: the old winner steps down in the same commit.
           siblings.push(entry);

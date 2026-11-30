@@ -99,11 +99,11 @@ export interface NotifyDeps {
 
 const p2 = (n: number) => String(n).padStart(2, "0");
 
-/** Formats an epoch-ms instant as `YYYY/MM/DD(曜) HH:MM JST`. */
+/** ミリ秒単位の時刻を `YYYY/MM/DD(曜) HH:MM（日本時間）` の書式にする。 */
 function fmtJst(ms: number): string {
   const z = Temporal.Instant.fromEpochMilliseconds(ms).toZonedDateTimeISO(TOKYO_OFFSET);
   const dow = "日月火水木金土"[z.dayOfWeek % 7];
-  return `${z.year}/${p2(z.month)}/${p2(z.day)}(${dow}) ${p2(z.hour)}:${p2(z.minute)} JST`;
+  return `${z.year}/${p2(z.month)}/${p2(z.day)}(${dow}) ${p2(z.hour)}:${p2(z.minute)}（日本時間）`;
 }
 
 /**

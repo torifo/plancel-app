@@ -701,12 +701,21 @@
       flex-wrap: wrap;
     }
     .rail-done {
+      display: block;
+      width: 100%;
+      min-height: var(--btn-h);
+      text-align: left;
+      font-family: inherit;
+      cursor: pointer;
       border: 1px solid var(--line);
       border-radius: 10px;
       padding: calc(9px * var(--fs)) 13px;
       font-size: calc(11.5px * var(--fs));
       color: var(--faint);
       background: var(--card2);
+    }
+    .rail-done:disabled {
+      cursor: default;
     }
     /* ═══ プランカード ═══ */
     .plan {
@@ -3182,7 +3191,7 @@
     .tb-list li {
       display: flex;
       flex-wrap: wrap;
-      align-items: center;
+      align-items: flex-start;
       gap: 4px 10px;
       padding: 2px 0;
       border-top: 1px dashed var(--line);
@@ -5249,7 +5258,8 @@
       for (const r of rows) if (!taken.has(r.id)) units.push({ type: "single", rows: [r] });
       const isLive = (r) => r.status === "candidate" || r.status === "confirmed";
       for (const u of units) {
-        u.rows.sort((x, y) => sortKey(x) - sortKey(y));
+        // 同じ時刻の予約（分けて取った便など）は、予約1・予約2 の順に。
+        u.rows.sort((x, y) => sortKey(x) - sortKey(y) || ((bkNo(x)?.n ?? 0) - (bkNo(y)?.n ?? 0)));
         u.start = Math.min(...u.rows.map(sortKey));
         u.trip = (u.rows.find((r) => r.trip) || {}).trip || null;
         if (u.type === "alt") {
@@ -6064,7 +6074,8 @@
         // まだとかのtodoはあってもいいかも」）。新しい種類は作らず、確定・未予約の予約を
         // 旅行のやることとして並べる。
         const toBook = rows.filter((r) => r.status === "confirmed" && unbooked(r))
-          .sort((x, y) => sortKey(x) - sortKey(y));
+          // 同じ時刻なら予約1・予約2 の順（作った順の番号）に並べる。
+          .sort((x, y) => sortKey(x) - sortKey(y) || ((bkNo(x)?.n ?? 0) - (bkNo(y)?.n ?? 0)));
         const todo = [
           open.length ? `決めること ${open.length}件${dls.length ? `（決めどき ${fmtDate(dls[0])}）` : ""}` : "",
           shortOnes.length ? `席が足りない ${shortOnes.length}件` : "",
@@ -6645,7 +6656,7 @@
           { key: `policy:${r.id}`, kind: "policy", title: `${r.service} のキャンセル規定を入れる`, r, canEdit: canWrite(r) },
           `<div class="rail-item soft"><div class="lb muted">いつでも</div><div class="tt"><b>${
             esc(r.service)
-          } のキャンセル規定を入れる</b></div><div class="ds">入れると、無料でキャンセルできる期限を見張れます</div>${whose(r)}${
+          } のキャンセル規定を入れる</b></div><div class="ds">${fmtDate(startMs(r))} · 入れると、無料でキャンセルできる期限を見張れます</div>${whose(r)}${
             canWrite(r) ? `<div class="btns"><button class="rowbtn" data-edit="${r.id}">規定を入れる</button></div>` : ""
           }</div>`,
         );
@@ -6689,7 +6700,7 @@
           },
           `<div class="rail-item${soon ? "" : " soft"}"><div class="lb${soon ? "" : " lamp"}">${lb}</div><div class="tt"><b>${
             esc(r.service)
-          } を予約する</b></div><div class="ds">${parts}${ds}</div>${whose(r)}${
+          } を予約する</b></div><div class="ds">${fmtDate(startMs(r))} · ${parts}${ds}</div>${whose(r)}${
             canWrite(r) && !viewingDemo
               ? `<div class="btns"><button class="rowbtn act" data-booked="${group.map((x) => x.id).join(",")}">予約した</button></div>`
               : ""
@@ -6744,8 +6755,11 @@
         }</ul></details>`
         : "";
       q("#rail").innerHTML = (items.length ? items.join("") : railIdleHtml(active, now)) + moreHtml + offHtml +
-        `<div class="rail-done">終了 ${doneCount}件</div>`;
+        // 押すと下の履歴へ（下のナビの「終了」と同じ）。0件のときは飛び先が無いので押せなくする。
+        `<button type="button" class="rail-done" data-goto-done${doneCount ? "" : " disabled"}>終了 ${doneCount}件</button>`;
       // 開いたまま操作すると描き直しで閉じてしまうので、開け閉めを覚えておく。
+      const done = q("#rail [data-goto-done]");
+      if (done) done.onclick = () => q("#bnDone").onclick();
       const more = q("#rail .rail-more");
       if (more) more.ontoggle = () => railMoreOpen = more.open;
     }
@@ -6988,7 +7002,7 @@
         // 同じ便を分けて取った行どうしは、予約番号でしか見分けられないことがある。
         r.ref ? `予約番号 ${esc(r.ref)}` : "",
         !inAlt && r.plan ? `候補グループ: ${esc(r.plan)}` : "",
-        r.shared ? `共有: ${esc(r.shared.ownerDisplayName)}` : "",
+        r.shared ? `共有: ${esc(r.shared.ownerDisplayName)}さん` : "", // 旅行の見出しと同じく「さん」を付ける
       ].filter(Boolean)
         // 項目ごとにまとめて折り返す（「· 4人」のように区切りが行頭に来ないよう、区切りは前の項目に付ける）。
         .map((x, i, a) => `<span class="seg">${x}${i < a.length - 1 ? " ·" : ""}</span>`).join(" ");
@@ -7010,8 +7024,9 @@
         bkNo(r) ? `予約${bkNo(r).n}` : "",
         r.amount != null ? `<b>${yen(r.amount)}</b>` : "金額未定",
         r.ref ? `予約番号 ${esc(r.ref)}` : "",
-        r.shared ? `共有: ${esc(r.shared.ownerDisplayName)}` : "",
-      ].filter(Boolean).join(" · ");
+        r.shared ? `共有: ${esc(r.shared.ownerDisplayName)}さん` : "", // 旅行の見出しと同じく「さん」を付ける
+      ].filter(Boolean)
+        .map((x, i, a) => `<span class="seg">${x}${i < a.length - 1 ? " ·" : ""}</span>`).join(" ");
       return `<details class="item bk st-${r.status}" data-id="${r.id}"${openItems.has(r.id) ? " open" : ""}><summary>` +
         `<span class="i-when bk-n">${r.people ? `${r.people}人` : "人数?"}</span>` +
         `<span class="i-main"><span class="i-sub bk-top">${top}</span>` +

@@ -416,7 +416,7 @@ async function handlePostback(
   if (job === null || job.status !== "needs_review") {
     await deps.client.reply(replyToken, [{
       type: "text",
-      text: "この差し戻しは既に処理済みか、見つかりませんでした。",
+      text: "この選択はもう済んでいるか、見つかりませんでした。",
     }]);
     return "postback:stale";
   }

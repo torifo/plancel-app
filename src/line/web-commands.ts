@@ -309,7 +309,7 @@ function quickReplyItems(active: WebReservation[], limit: number): LineQuickRepl
       ? "confirm"
       : (r.status === "to_cancel" || r.status === "confirmed" ? "cancel" : null);
     if (action === null) continue;
-    const prefix = action === "confirm" ? "確定:" : "済:";
+    const prefix = action === "confirm" ? "確定:" : "キャンセル済:";
     const label = `${prefix}${r.service.slice(0, MAX_NAME)}`.slice(0, MAX_LABEL);
     items.push({
       type: "action",
@@ -537,7 +537,7 @@ export function buildLinkReply(owner: WebUser): LineTextMessage {
 export function buildUnknownCommandReply(): LineTextMessage {
   return withMenu(
     text([
-      "コマンドとして読み取れませんでした。使えるのは次のとおりです。",
+      "その言葉には返事ができませんでした。送れる言葉は次のとおりです。",
       "確認／締切／今日／今週／連携／使い方",
       `予約の追加は、予約確認メールの本文かスクショをそのまま送ってください（Webからは ${APP_IMPORT_URL}）。`,
     ].join("\n")),

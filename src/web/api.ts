@@ -910,7 +910,13 @@ export async function handleWebApi(
       mutated(r.id);
       // Back into a plan that has since been settled: allowed, but said.
       const settled = planAlreadyConfirmedWarning(
-        r.plan === null ? null : await findConfirmedInPlan(kv, token, r.plan, r.id),
+        r.plan === null ? null : await findConfirmedInPlan(
+          kv,
+          token,
+          r.plan,
+          r.id,
+          Temporal.Instant.from(ids.nowIso()).epochMilliseconds,
+        ),
       );
       return json({ reservation: logged ?? r, ...settled });
     }
