@@ -2703,11 +2703,22 @@
       line-height: 1.45;
       overflow-wrap: anywhere;
     }
+    .i-name b {
+      display: inline-block;
+      max-width: 100%;
+    }
     .i-sub {
       font-size: calc(12.5px * var(--fs));
       color: var(--ink-2);
       line-height: 1.5;
       overflow-wrap: anywhere;
+    }
+    .nobr {
+      white-space: nowrap;
+    }
+    .i-sub .seg {
+      display: inline-block;
+      max-width: 100%;
     }
     .i-meta {
       display: flex;
@@ -2821,12 +2832,13 @@
     }
     .alt-head {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 8px 12px;
       padding: 0 6px 8px;
     }
     .alt-text {
-      flex: 1 1 auto;
+      flex: 1 1 calc(180px * var(--fs));
       min-width: 0;
       display: flex;
       flex-direction: column;
@@ -3810,7 +3822,7 @@
           <div class="sec">
             <div class="sec-h">アカウント連携</div>
             <div class="hint" id="p_linkStatus" style="margin:0 0 8px"></div>
-            <div class="hint"><a id="p_linkGoogle" style="cursor:pointer;text-decoration:underline">🔗 Google アカウントを紐付ける</a></div>
+            <div class="hint"><a id="p_linkGoogle" style="cursor:pointer;text-decoration:underline">🔗 Google アカウントと連携する</a></div>
           </div>
 
           <!-- メール転送で予約を取り込む（サーバ実装済み・2026-07-28）。
@@ -3937,13 +3949,14 @@
               <li><b>確定する</b>：囲みの「比べる」で金額・期限・規定を並べて見て、「こちらに決める」を押します（1件を開いて「これで確定」でも同じです）。</li>
               <li><b>落とす</b>：同じ候補グループの残りが自動で「要キャンセル」になり、「今日やること」に並びます。宿や店に連絡したら「✓キャンセルした」を押して記録します。</li>
             </ol>
-            <p class="help-p">plancelが代わりに解約の連絡をすることはありません。連絡はご自身で、その結果をここに記録する、という分担です。</p>
+            <p class="help-p">plancelが代わりにキャンセルの連絡をすることはありません。連絡はご自身で、その結果をここに記録する、という分担です。</p>
           </div>
           <div class="sec help-topics">
             <div class="sec-h">知りたいことから開く</div>
           <details class="help-acc">
             <summary><span class="help-acc-t">予約の入れ方は<span id="helpWayCount">5</span>通り</span><span class="i-chev" aria-hidden="true"></span></summary>
             <div class="help-acc-body">
+              <!-- 通数は #helpWayCount で出す。受信ドメインが無い環境では転送の行が
                    消えるので、そのときは「4通り」に戻す（renderMailFeature）。 -->
               <ul class="help-ways">
                 <li><b>📧 予約確認メールを貼り付け</b>：予約サイトのメール本文をそのまま貼るだけ。店名・日時・場所・金額・キャンセル規定まで読み取れるので、いちばん確実です。</li>
@@ -4148,14 +4161,14 @@
         <div class="pol-body" id="polBody">
           <div class="pol-line">
             <span class="lb">無料でキャンセルできるのは</span>
-            <span class="pol-in"><input id="pol_freeN" type="number" min="0" max="366" step="1" inputmode="numeric"><select id="pol_freeU"><option value="d">日前</option><option value="h">時間前</option></select></span>
+            <span class="pol-in"><input id="pol_freeN" type="number" min="0" max="366" step="1" inputmode="numeric" aria-label="無料でキャンセルできる期限の数"><select id="pol_freeU" aria-label="日前か時間前か"><option value="d">日前</option><option value="h">時間前</option></select></span>
             <span class="lb">まで</span>
           </div>
-          <div class="hint pol-hint">「5」なら5日前まで無料、「1」は前日、「0」は開始まで無料。空欄にすると無料の期間なしです。</div>
+          <div class="hint pol-hint">「5」なら5日前まで無料、「1」は前日、「0」は開始まで無料。空欄にすると無料の期間なしです。「時間前」を選ぶと時間で数えます。</div>
           <div id="pol_stages"></div>
           <div class="pol-line">
             <span class="lb">当日は</span>
-            <span class="pol-in"><input id="pol_todayPct" type="number" min="0" max="100" step="1" inputmode="numeric"><span>%</span></span>
+            <span class="pol-in"><input id="pol_todayPct" type="number" min="0" max="100" step="1" inputmode="numeric" aria-label="当日のキャンセル料（%）"><span>%</span></span>
           </div>
           <button type="button" class="btn-ghost pol-add" id="pol_add">＋段階を足す（例：3日前まで30%）</button>
           <div class="pol-preview" id="pol_preview"></div>
@@ -4447,9 +4460,9 @@
         </div>
 
         <div class="sec">
-          <div class="sec-h">② どのカレンダーでも: 購読 URL（iCloud / Google / TimeTree）</div>
+          <div class="sec-h">② 購読 URL（iPhone のカレンダー・Google カレンダー）</div>
           <p class="hint" style="margin:0 0 6px">確定した予約だけがカレンダーに載ります。</p>
-          <input id="icsUrl" readonly style="font-size:calc(12px * var(--fs))">
+          <input id="icsUrl" aria-label="カレンダーの購読 URL" readonly style="font-size:calc(12px * var(--fs))">
           <div class="hint" style="margin:4px 0 0">
             <a id="icsCopy" style="cursor:pointer;text-decoration:underline">URL をコピー</a> ·
             <a id="icsRotate" style="cursor:pointer;text-decoration:underline">URL を再発行（漏れたとき）</a><br>
@@ -5459,7 +5472,7 @@
       const blind = members.filter((r) => !unbooked(r) && unknownPolicy(r));
       const late = members.some((r) => !unbooked(r) && (pctNow(r, now) || 0) > 0);
       const decide = late
-        ? `<div class="decide-note">無料でキャンセルできる期限を過ぎた${w.thing}があります。キャンセルすると料金がかかる方を先に確かめてください。</div>`
+        ? `<div class="decide-note">いまキャンセルすると料金がかかる${w.thing}があります。外す前に、どれにかかるかを確かめてください。</div>`
         : dls.length
         ? `<div class="decide-note">決めどきは <b>${fmtDate(dls[0])} まで</b> — ${
           // 規定が分からない予約に「無料」とは言えない。分かっている分の期限だと断る。
@@ -5467,7 +5480,7 @@
             ? `規定が分かっている分の期限です。${
               blind.map((r) => `「${esc(r.service)}」`).join("・")
             }は規定が不明なので、キャンセルの条件を先に確かめてください。`
-            : "この日までなら、どちらをキャンセルしても無料です。"
+            : members.length >= 3 ? "この日までなら、どれをキャンセルしても無料です。" : "この日までなら、どちらをキャンセルしても無料です。"
         }</div>`
         : "";
       const ms = members.map(startMs);
@@ -5879,7 +5892,7 @@
         const open = undecided(u);
         const dl = unitDeadline(u, now);
         const inf = u.partyInferred ? "（推定）" : "";
-        const by = dl ? ` · 決めどき ${fmtDate(dl)}` : "";
+        const by = dl ? ` · <span class="nobr">決めどき ${fmtDate(dl)}</span>` : ""; // 「決めどき」と日付を離さない
         // 同じ便・同じ宿が同じ日に2件以上で、分けて取ったと読めないもの（警告つきで比べる）。
         const refFold = (t) => String(t || "").normalize("NFKC").toLowerCase().replace(/\s+/g, "");
         const refs = u.live.map((r) => refFold(r.ref)).filter(Boolean);
@@ -6132,7 +6145,7 @@
         // 「終わった予約は下にあります」と書くと、無いものを案内してしまう。
         const below = finished.length
           ? (cancelled.length ? "終わった予約とキャンセル済み" : "終わった予約")
-          : "キャンセル済み";
+          : (cancelled.length ? "キャンセル済み" : "削除された共有の予約");
         list.innerHTML =
           `<div class="empty"><h3>これからの予約はありません</h3><p class="hint" style="margin-bottom:0">${below}は下の履歴に残っています。新しい予約は右下の「＋」から登録できます。</p></div>`;
       }
@@ -6248,7 +6261,7 @@
             options: [{
               value: "go",
               label: unbooked(r) ? "見送りにする" : "要キャンセルにする",
-              desc: "履歴の「キャンセル済み」から戻せます",
+              desc: unbooked(r) ? "履歴の「キャンセル済み」から戻せます" : "宿やお店に連絡するまで「今日やること」に並びます",
               note: true,
             }],
             noteHint: "記録に残り、共有している家族にも見えます。",
@@ -6663,7 +6676,7 @@
         const ds = !o
           ? "決めましたが、まだ予約していません"
           : o.open
-          ? `${o.text.replace(/^予約できます/, "予約の受付が始まっています")}${decided ? "" : "。取るなら予約してから押します"}`
+          ? `${o.text.replace(/^予約できます/, "予約の受付が始まっています")}${decided || !canWrite(r) ? "" : "。取るなら予約してから押します"}`
           : `予約の受付はこの日時から${decided ? "" : "（候補のまま）"}`;
         pushTodo(
           {
@@ -6976,7 +6989,9 @@
         r.ref ? `予約番号 ${esc(r.ref)}` : "",
         !inAlt && r.plan ? `候補グループ: ${esc(r.plan)}` : "",
         r.shared ? `共有: ${esc(r.shared.ownerDisplayName)}` : "",
-      ].filter(Boolean).join(" · ");
+      ].filter(Boolean)
+        // 項目ごとにまとめて折り返す（「· 4人」のように区切りが行頭に来ないよう、区切りは前の項目に付ける）。
+        .map((x, i, a) => `<span class="seg">${x}${i < a.length - 1 ? " ·" : ""}</span>`).join(" ");
       const rank = inAlt && r.rank != null && (r.status === "candidate" || r.status === "confirmed")
         ? `<span class="i-rank">第${r.rank}希望</span>`
         : "";
@@ -6993,7 +7008,7 @@
     function bookingHtml(r) {
       const top = [
         bkNo(r) ? `予約${bkNo(r).n}` : "",
-        r.amount ? `<b>${yen(r.amount)}</b>` : "金額未定",
+        r.amount != null ? `<b>${yen(r.amount)}</b>` : "金額未定",
         r.ref ? `予約番号 ${esc(r.ref)}` : "",
         r.shared ? `共有: ${esc(r.shared.ownerDisplayName)}` : "",
       ].filter(Boolean).join(" · ");
@@ -7219,7 +7234,7 @@
         : r.trip
         ? `<span class="tl"><a data-trip-share="${esc(r.trip)}">旅行ごと共有</a></span>`
         : `<span class="tl"><a data-invite="${r.id}">招待</a></span>`;
-      const cancelLink = r.status === "confirmed"
+      const cancelLink = r.status === "confirmed" && !unbooked(r)
         ? `<span class="tl"><a data-cancel="${r.id}">キャンセルした</a></span>`
         : "";
       const dropLink = (r.status === "candidate" || r.status === "confirmed") && !viewingDemo
@@ -8251,7 +8266,7 @@
       }
     };
 
-    q("#f_submit").onclick = async () => {
+    const submitAdd = async () => {
       const service = q("#f_service").value.trim(), date = q("#f_date").value;
       // 案内の言い方はフォームのラベルと同じにする（駐車場なら入庫日・出庫日）。
       const kf = kindForm(q("#f_kind").value);
@@ -8462,6 +8477,17 @@
         alert(
           `予約は登録しました。ただし「${service}」の既定は保存できませんでした（${tplError}）。予約の「編集」からもう一度お試しください。`,
         );
+      }
+    };
+    // 通信が遅いときに「登録する」を2回押すと、同じ予約が2件できていた。終わるまで押せなくする。
+    q("#f_submit").onclick = async () => {
+      const b = q("#f_submit");
+      if (b.disabled) return;
+      b.disabled = true;
+      try {
+        await submitAdd();
+      } finally {
+        b.disabled = false;
       }
     };
 
@@ -8737,6 +8763,7 @@
       closeAll();
       busy(true, "登録中…");
       let ok = 0;
+      let fail = 0;
       let tplHits = 0;
       // 一括取り込みは追加フォームを通らないので、施設の既定はここで当てる。
       // 同じ施設が何件あっても照会は1回で済むようキャッシュする。
@@ -8760,7 +8787,6 @@
           const ev = icsEvents[+c.dataset.ics];
           try {
             const policy = await tplFor(ev.summary);
-            if (policy !== "unknown") tplHits++;
             await api("POST", "/api/reservations", {
               plan: null,
               service: ev.summary,
@@ -8771,7 +8797,9 @@
               confirmed: false,
             });
             ok++;
+            if (policy !== "unknown") tplHits++;
           } catch (err) {
+            fail++;
             console.error(err);
           }
         }
@@ -8780,10 +8808,13 @@
       }
       await refresh();
       alert(
-        ok + "件の予定を登録しました。" +
+        ok === 0
+          ? "予定を登録できませんでした。電波のよいところでもう一度お試しください。"
+          : ok + "件の予定を登録しました。" +
           (tplHits > 0
             ? `そのうち${tplHits}件は、保存済みの施設の既定からキャンセル規定を入れました。残りは各予約の「編集」から補完できます。`
-            : "キャンセル規定は「不明」なので、各予約の「編集」から補完できます。"),
+            : "キャンセル規定は「不明」なので、各予約の「編集」から補完できます。") +
+          (fail > 0 ? `${fail}件は登録できませんでした。` : ""),
       );
     };
 
@@ -9196,14 +9227,25 @@
         alert("変更はありません。");
         return;
       }
-      const res = await fetch("/auth/profile", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
+      let res;
+      try {
+        res = await fetch("/auth/profile", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      } catch (e) {
+        alert(LINE_OFFLINE);
+        return;
+      }
       if (res.ok) {
-        const me = await (await fetch("/auth/me")).json();
-        ME = me;
+        try {
+          const me = await (await fetch("/auth/me")).json();
+          ME = me;
+        } catch (e) {
+          alert("保存しました。");
+          return;
+        }
         alert("保存しました。");
         closeAll();
         render();
@@ -9213,7 +9255,7 @@
       alert(err === "uid_taken"
         ? "そのユーザーIDは既に使われています。別の ID にしてください。"
         : (err === "uid_reserved"
-          ? "そのユーザーIDは予約語のため使えません。別の ID にしてください。"
+          ? "そのユーザーIDは使えません。別の ID にしてください。"
           : (err === "email_taken"
             ? "そのメールアドレスは別のアカウントで使われています。"
             : "保存できませんでした。入力形式を確認してください（IDは半角英小文字のみ6〜20文字）。")));
@@ -9240,7 +9282,12 @@
         alert("保存できませんでした。もう一度お試しください。");
         return;
       }
-      ME = await (await fetch("/auth/me")).json();
+      try {
+        ME = await (await fetch("/auth/me")).json();
+      } catch (e) {
+        alert("保存しました。");
+        return;
+      }
       alert("保存しました。");
     };
     q("#passwordSave").onclick = async () => {
@@ -9253,11 +9300,17 @@
         alert("確認用パスワードが一致しません。");
         return;
       }
-      const res = await fetch("/auth/password", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ password: pw }),
-      });
+      let res;
+      try {
+        res = await fetch("/auth/password", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ password: pw }),
+        });
+      } catch (e) {
+        alert(LINE_OFFLINE);
+        return;
+      }
       alert(res.ok ? "パスワードを設定しました。メールアドレスでもログインできます。" : "設定に失敗しました。");
       if (res.ok) ME.hasPassword = true;
     };
@@ -9482,7 +9535,12 @@
     };
     q("#icsRotate").onclick = async () => {
       if (!confirm("購読 URL を再発行します。古い URL は使えなくなります。よろしいですか？")) return;
-      const j = await (await fetch("/auth/ics/rotate", { method: "POST" })).json();
+      const r = await fetch("/auth/ics/rotate", { method: "POST" });
+      const j = r.ok ? await r.json() : null;
+      if (!r.ok || !j?.icsPath) {
+        alert("再発行できませんでした。時間をおいてもう一度お試しください。");
+        return;
+      }
       ME.icsPath = j.icsPath;
       q("#icsUrl").value = location.origin + ME.icsPath;
       alert("再発行しました。カレンダーアプリ側も新しい URL に登録し直してください。");
@@ -10026,17 +10084,18 @@
       } else if (ios) {
         button.textContent = "ホーム画面への追加方法";
         button.disabled = false;
-        setPwaStatus("iPhone / iPadではSafariの共有メニューから追加します。");
+        setPwaStatus("iPhone / iPad では、Safari の共有ボタン（□に↑）から「ホーム画面に追加」を選びます。");
       } else {
         button.textContent = "アプリをインストール";
         button.disabled = false;
         setPwaStatus("インストール項目が出ない場合は、ブラウザのメニューを確認してください。");
       }
     }
+    let dismissedUpdate = null;
     function showAvailableUpdate(registration) {
       serviceWorkerRegistration = registration;
       q("#pwaUpdateBtn").textContent = "更新を適用";
-      q("#pwaUpdateToast").classList.add("on");
+      if (registration.waiting !== dismissedUpdate) q("#pwaUpdateToast").classList.add("on");
       setPwaStatus("新しいバージョンを利用できます。");
     }
     function applyAvailableUpdate() {
@@ -10069,7 +10128,7 @@
         setPwaStatus(
           choice.outcome === "accepted"
             ? "インストールしました。ホーム画面から開けます。"
-            : "インストールはキャンセルされました。",
+            : "インストールしませんでした。",
         );
         return;
       }
@@ -10106,7 +10165,10 @@
     q("#pwaApplyUpdate").onclick = applyAvailableUpdate;
     // × はこのページ読み込みの間だけ閉じる。localStorage などに残さないので、待機中の
     // Service Worker があれば次回アクセスでまた最上部に出る（更新の取りこぼし防止）。
-    q("#pwaDismissUpdate").onclick = () => q("#pwaUpdateToast").classList.remove("on");
+    q("#pwaDismissUpdate").onclick = () => {
+      dismissedUpdate = serviceWorkerRegistration?.waiting;
+      q("#pwaUpdateToast").classList.remove("on");
+    };
     // 家族が別の端末で変えたかを、画面に戻ったときと、開いている間は1分ごとに確かめる。
     // iPhone のホーム画面のアプリには再読み込みが無いので、上のバーから最新にする。
     // 同じときに、アプリの新しい版も探す（見つかれば上の「新しいplancel」のバー）。
