@@ -5153,8 +5153,10 @@
       if (Number.isNaN(ms)) return Infinity;
       const d = new Date(ms);
       // 時刻未定（0:00 のまま仮）はその日の最後に並べる。0:00 として並べると、
-      // 朝一番の飛行機より前に来てしまう。
-      return (r.timeTentative && !d.getHours() && !d.getMinutes()) ? ms + DAY - 1 : ms;
+      // 朝一番の飛行機より前に来てしまう。駐車場だけは出発の前に入れるので、その日の最初に置く
+      // （本人 2026-11-30「最初に駐車場使うのに途中にレイアウトされてるのは」）。
+      const untimed = r.timeTentative && !d.getHours() && !d.getMinutes();
+      return untimed && r.kind !== "parking" ? ms + DAY - 1 : ms;
     };
     function buildUnits(rows) {
       units = [];

@@ -701,7 +701,8 @@ export function presentList(
   const startKey = (v: ModelReservation) => {
     const ms = toInstantOrNull(v.startsAt)?.epochMilliseconds;
     if (ms === undefined) return Number.MAX_SAFE_INTEGER;
-    return v.startsAt.length === 10 ? endOfJstDay(ms) : ms;
+    // A day-only car park comes first: it is entered before the day's departure.
+    return v.startsAt.length === 10 && v.kind !== "parking" ? endOfJstDay(ms) : ms;
   };
   const deadlineKey = (v: ModelReservation) =>
     v.freeUntil === null
