@@ -3050,6 +3050,14 @@
       color: var(--ink-2);
       line-height: 1.6;
     }
+    /* 出典の行。長い URL も枠の中で折り返す。「合ってる」は文の後ろに少し離して置く。 */
+    .sch-src {
+      overflow-wrap: anywhere;
+    }
+    .sch-src .rowbtn {
+      margin-left: 8px;
+      vertical-align: middle;
+    }
     .sch-foot a {
       color: var(--lamp-ink);
     }
@@ -6306,6 +6314,12 @@
       document.querySelectorAll("[data-todo-x]").forEach((b) =>
         b.onclick = () => openTodoSheet(todoSpecs.get(b.dataset.todoX))
       );
+      document.querySelectorAll("[data-policy-ok]").forEach((b) =>
+        b.onclick = () => checkPolicies(b.dataset.policyOk.split(","))
+      );
+      document.querySelectorAll("[data-edit-policy]").forEach((b) =>
+        b.onclick = () => openAdd(data.find((x) => x.id === b.dataset.editPolicy), { focus: "policy" })
+      );
       document.querySelectorAll("[data-todo-on]").forEach((b) =>
         b.onclick = async () => {
           const key = b.dataset.todoOn;
@@ -6636,6 +6650,32 @@
           } を決める</b></div><div class="ds">${a.pct === 0 ? "無料" : cheapText(a)}で戻せるのは${
             today ? "今日" : fmtDate(dl)
           }まで。${after}</div>${whose(r)}</div>`,
+        );
+      }
+      // 出典つきで入って、まだ誰も確かめていない規定。書ける人にだけ「確かめる」を1枚出す（分けて取った便は、
+      // 同じ出典でどれも未確認の行だけ束ね、「合ってる」1回で全部確かめる）。
+      const checkSeen = new Set();
+      const unchecked = (x) =>
+        x.policyFrom && !x.policyFrom.checkedAt && !unknownPolicy(x) && x.status !== "to_cancel" && !unbooked(x);
+      for (const r of active) {
+        if (!unchecked(r) || !canWrite(r) || checkSeen.has(r.id)) continue;
+        const pride = units.find((u) => u.ride && u.rows.some((x) => x.id === r.id));
+        const group = (pride ? pride.rows : [r]).filter((x) =>
+          unchecked(x) && canWrite(x) && x.policyFrom.text === r.policyFrom.text &&
+          (x.shared ? x.shared.ownerDisplayName : "") === (r.shared ? r.shared.ownerDisplayName : "")
+        );
+        if (!group.some((x) => x.id === r.id)) group.push(r);
+        group.forEach((x) => checkSeen.add(x.id));
+        const text = r.policyFrom.text;
+        const short = text.length > 30 ? text.slice(0, 30) + "…" : text;
+        const ids = group.map((x) => x.id).join(",");
+        pushTodo(
+          { key: `policycheck:${r.id}`, kind: "policycheck", title: `${r.service} のキャンセル規定を確かめる`, r, rows: group },
+          `<div class="rail-item soft"><div class="lb muted">いつでも</div><div class="tt"><b>${
+            esc(r.service)
+          } のキャンセル規定を確かめる</b></div><div class="ds">${fmtDate(startMs(r))} · 出典：${esc(short)}</div>${
+            whose(r)
+          }<div class="btns"><button class="rowbtn" data-policy-ok="${ids}">合ってる</button><button class="rowbtn" data-edit-policy="${r.id}">直す</button></div></div>`,
         );
       }
       const policySeen = new Set();
@@ -7056,7 +7096,31 @@
     // キャンセル料の段階を、この予約の日付と金額で並べる（いまの段階に印）。運賃の規定から
     // 入ったものは、その運賃の補足（出発後・締め切り）と公式の出典を添える。前は Codex が
     // 規定の全文と出典の URL をメモに書いていた。
+    // 規定の出典（どこで・いつ確かめたか）。文字はすべてエスケープし、リンクにするのは http(s) だけ。
+    function sourceHtml(text) {
+      return String(text).split(/(https?:\/\/[^\s<>"']+)/).map((part, i) =>
+        i % 2 ? `<a href="${esc(part)}" target="_blank" rel="noopener">${esc(part)}</a>` : esc(part)
+      ).join("");
+    }
+    const canWriteRow = (r) => !viewingDemo && !!ME && !ME.viewOnly && (!r.shared || r.shared.role === "editor");
+    // 出典の1行。まだ誰も確かめていなければ、書ける人には「合ってる」を出す。
+    function sourceFootHtml(r) {
+      const f = r.policyFrom;
+      if (!f || unknownPolicy(r)) return "";
+      const checked = f.checkedAt
+        ? `・${f.checkedBy ? esc(f.checkedBy) + "さんが" : ""}確かめた`
+        : "";
+      const ok = !f.checkedAt && canWriteRow(r)
+        ? `<button class="rowbtn" data-policy-ok="${r.id}">合ってる</button>`
+        : "";
+      return `<div class="sch-foot sch-src">出典：${sourceHtml(f.text)}（${fmtDate(Date.parse(f.at))} 確認${checked}）${ok}</div>`;
+    }
     function scheduleHtml(r) {
+      if (!unbooked(r) && alwaysFree(r) && r.policyFrom) {
+        return `<div class="sch-box"><div class="sch-title">キャンセル料</div><div class="sch-foot">いつでも無料</div>${
+          sourceFootHtml(r)
+        }</div>`;
+      }
       if (unbooked(r) || unknownPolicy(r) || alwaysFree(r)) return "";
       const start = startMs(r);
       if (Number.isNaN(start)) return "";
@@ -7092,7 +7156,9 @@
           esc(f.source)
         }" target="_blank" rel="noopener">JAL の公式の規定</a>（${esc(f.checked || "")} 確認）</div>`
         : "";
-      return `<div class="sch-box"><div class="sch-title">キャンセル料</div><ul class="sch-list">${rows}</ul>${foot}</div>`;
+      return `<div class="sch-box"><div class="sch-title">キャンセル料</div><ul class="sch-list">${rows}</ul>${foot}${
+        sourceFootHtml(r)
+      }</div>`;
     }
     const LOG_WORDS = {
       created: "登録",
@@ -7105,6 +7171,8 @@
       proposed_confirm: "確定を提案",
       accepted: "提案を受け入れた",
       declined: "提案を見送った",
+      policy_set: "キャンセル規定を入れた",
+      policy_checked: "キャンセル規定を確かめた",
     };
     const fmtLogWhen = (iso) => {
       const ms = Date.parse(iso);
@@ -7413,6 +7481,11 @@
           later(3);
           hide("今日やることに出さない", "ほかの家族が予約するときなど。自分の画面だけです。");
         }
+      } else if (spec.kind === "policycheck") {
+        opts.push({ value: "ok", label: "合ってる", desc: "出典のとおりなら押します" });
+        opts.push({ value: "edit-policy", label: "直す", desc: "キャンセル料の欄を開きます" });
+        later(7);
+        hide("もう出さない", "確かめないままでいいとき。期限は今の規定で見張ります。");
       } else if (spec.kind === "policy") {
         if (spec.canEdit) opts.push({ value: "edit", label: "規定を入れる", desc: "予約の画面やメールのキャンセル規定を入れます" });
         later(7);
@@ -7489,6 +7562,8 @@
           }
           if (value === "compare") return openCompare(spec.unitKey);
           if (value === "edit") return openAdd(data.find((x) => x.id === spec.r.id));
+          if (value === "edit-policy") return openAdd(data.find((x) => x.id === spec.r.id), { focus: "policy" });
+          if (value === "ok") return checkPolicies(spec.rows.map((x) => x.id));
           if (value === "confirm") return askConfirm(spec.r.id);
           if (value === "suggest-confirm") {
             return act("POST", `/api/reservations/${spec.r.id}/suggest`, { action: "confirm", note });
@@ -7520,6 +7595,16 @@
         }],
         run: (_v, note) => act("DELETE", `/api/reservations/${id}`, { reason: note }),
       });
+    }
+    // 「合ってる」: 束ねた予約すべてを確かめ済みにする（1回押せば全部消える）。
+    async function checkPolicies(idList) {
+      try {
+        for (const id of idList) await api("PATCH", `/api/reservations/${id}`, { policyChecked: true });
+        await refresh();
+        showSnack("確かめました");
+      } catch (e) {
+        failed(e);
+      }
     }
     async function act(method, path, body) {
       try {
@@ -8068,7 +8153,7 @@
       if (!u) return [];
       return u.live.filter((x) => x.id !== r.id && (!x.shared || x.shared.role === "editor"));
     }
-    function openAdd(r) {
+    function openAdd(r, opts) {
       const isEdit = !!(r && r.id);
       const isPrefill = !!(r && r._prefill);
       editingId = isEdit ? r.id : null;
@@ -8161,6 +8246,8 @@
         el.scrollIntoView({ block: "center" });
         el.querySelector(".bk-people").focus();
       }
+      // 「直す」から開いたときは、キャンセル料の欄を真ん中に（ほかの欄を探させない）。
+      if (opts && opts.focus === "policy") requestAnimationFrame(() => q("#polModes").scrollIntoView({ block: "center" }));
     }
     q("#bkAdd").onclick = () => addBookingRow(null).querySelector(".bk-people").focus();
     // メモの字数（サーバの上限 NOTES_MAX＝200 と同じ。src/web/notes.ts）。前から長いメモは
