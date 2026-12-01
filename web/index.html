@@ -8496,7 +8496,9 @@
             ref,
             fare,
             opensAt,
-            policy,
+            // 規定は触ったときだけ送る。送り直すと、画面の入力で丸めた値（4.2% → 4%）で上書きし、
+            // 規定の出典まで消していた（分けて取った行と同じ扱い）。
+            ...(policyChanged ? { policy } : {}),
           });
           if (wasCancelled) await api("POST", `/api/reservations/${editingId}/restore`);
         } else {

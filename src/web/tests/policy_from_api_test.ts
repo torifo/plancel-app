@@ -193,3 +193,19 @@ Deno.test("policy_from: a source with a tag and line breaks is stored as one lin
     assertEquals(r.policyFrom.text, "<script>alert(1)</script> javascript:alert(1)");
   });
 });
+
+Deno.test("policy_from: a source sent with an unknown policy is not attached to a fare's policy", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const u = await owner(kv, ids);
+    const res = await create(kv, ids, u, {
+      fare: "JAL スペシャルセイバー",
+      policy: "unknown",
+      policyFrom: "関係のないページ",
+    });
+    assertEquals(res.body.policySource, "fare");
+    assertEquals(res.body.reservation.policyFrom, null);
+    const list = (await (await asUser(kv, ids, u, "GET", BASE)).json()).reservations;
+    assertEquals(list[0].log.some((e: { what: string }) => e.what === "policy_set"), false);
+  });
+});

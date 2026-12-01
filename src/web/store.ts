@@ -503,7 +503,9 @@ export async function createReservationWithEffects(
     rank: null,
     suggestion: null,
     policy,
-    policyFrom: nextPolicyFrom(
+    // A source describes the policy that was sent; one filled in from a fare or a saved default
+    // is not what it describes, so it carries no source.
+    policyFrom: input.policy === "unknown" ? null : nextPolicyFrom(
       null,
       policy,
       { policyFrom: input.policyFrom ?? null, policyChecked: input.policyChecked ?? false },
