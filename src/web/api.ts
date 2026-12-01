@@ -302,6 +302,19 @@ const roleSchema = z.object({ role: memberRoleSchema });
  * + timestamp (injected for deterministic tests). Never throws on bad input —
  * returns 4xx JSON instead.
  */
+/** A source sent without a policy would describe nothing (design 2026-12-02). */
+function sourceWithoutPolicy(raw: unknown): boolean {
+  if (raw === null || typeof raw !== "object") return false;
+  const o = raw as Record<string, unknown>;
+  return o.policy === undefined && o.policyFrom !== undefined && o.policyFrom !== null;
+}
+function sourceWithoutPolicyRefused(): Response {
+  return json({
+    error: "invalid",
+    issues: [{ path: ["policyFrom"], message: "policyFrom は policy と一緒に送る" }],
+  }, 400);
+}
+
 export async function handleWebApi(
   kv: Deno.Kv,
   req: Request,
@@ -318,6 +331,8 @@ export async function handleWebApi(
   const owner = user !== null && token === user.ledgerId ? user : null;
   // Attribution for `updated_by`; null for header-token / admin tooling.
   const actor = user?.id ?? null;
+  // Who confirmed a policy's source, in the words the log uses.
+  const checker = user === null ? null : displayLabel(user);
   // Who did what, kept on the reservation so everyone it is shared with sees it.
   const logIt = (ledger: string, resvId: string, what: WebLogWhat, note: string | null = null) =>
     appendLog(kv, ledger, resvId, {
@@ -464,19 +479,21 @@ export async function handleWebApi(
     }
     if (req.method === "POST") {
       const raw = await readJson(req);
+      if (sourceWithoutPolicy(raw)) return sourceWithoutPolicyRefused();
       const parsed = webCreateSchema.safeParse(raw);
       if (!parsed.success) return json({ error: "invalid", issues: parsed.error.issues }, 400);
       // A start given as a bare date is a day whose time is not known yet.
       if (isBareDate(raw, "startsAt")) parsed.data.timeTentative = true;
       let outcome;
       try {
-        outcome = await createReservationWithEffects(kv, token, parsed.data, ids, actor);
+        outcome = await createReservationWithEffects(kv, token, parsed.data, ids, actor, checker);
       } catch (error) {
         if (error instanceof WebTransitionError) return transitionRefused(error);
         throw error;
       }
       const r = outcome.reservation;
       await logIt(token, r.id, "created");
+      if (r.policyFrom !== null) await logIt(token, r.id, "policy_set", r.policyFrom.text);
       mutated(r.id);
       if (owner !== null) await shareIfInTrip(kv, owner, r.trip, ids);
       // Where the policy came from, and a nudge when nobody knows it. The MCP
@@ -498,8 +515,9 @@ export async function handleWebApi(
         settled.hint,
         // Nothing is booked yet → there is no policy to ask about.
         policySource === "unknown" && r.booked
-          ? "キャンセル規定が不明なので、キャンセル期限を見張れません。推測で入れず、ユーザーに確認して規定が分かったら " +
-            "update_reservation（画面では「日付変更・編集」）の policy に入れてください。"
+          ? "キャンセル規定が不明なので、キャンセル期限を見張れません。公式の規定ページや予約確認メールで確かめたら、" +
+            "update_reservation の policy に入れ、どこで確かめたかを policyFrom に書いてください。" +
+            "確かめられなければユーザーに聞いてください。"
           : undefined,
         // A fare's rules come from a table that the airline may change.
         policySource === "fare" && fare !== null
@@ -927,6 +945,7 @@ export async function handleWebApi(
   if (action === undefined) {
     if (req.method === "PATCH") {
       const raw = await readJson(req);
+      if (sourceWithoutPolicy(raw)) return sourceWithoutPolicyRefused();
       const parsed = webPatchSchema.safeParse(raw);
       if (!parsed.success) return json({ error: "invalid", issues: parsed.error.issues }, 400);
       // The same rule on edit: a bare date clears the time; a real time settles it
@@ -967,13 +986,20 @@ export async function handleWebApi(
         parsed.data.bookedBy = displayLabel(user);
       }
       try {
-        r = await patchReservation(kv, ledger, id, parsed.data, ids, actor);
+        r = await patchReservation(kv, ledger, id, parsed.data, ids, actor, checker);
       } catch (error) {
         if (error instanceof WebTransitionError) return transitionRefused(error);
         throw error;
       }
       if (r === null) return json({ error: "not found" }, 404);
       if (nowBooked) r = (await logIt(ledger, id, "booked")) ?? r;
+      // A source newly set (or replaced) is logged once; a check is logged when it first lands.
+      const was = prev.policyFrom, is = r.policyFrom;
+      if (is !== null && (was === null || was.text !== is.text || was.at !== is.at)) {
+        r = (await logIt(ledger, id, "policy_set", is.text)) ?? r;
+      } else if (is !== null && was !== null && was.checkedAt === null && is.checkedAt !== null) {
+        r = (await logIt(ledger, id, "policy_checked")) ?? r;
+      }
       mutated(r.id, ledgerOwner);
       const writer = ledgerOwner ?? owner;
       if (parsed.data.trip != null && writer !== null) await shareIfInTrip(kv, writer, r.trip, ids);
