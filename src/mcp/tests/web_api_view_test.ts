@@ -3,8 +3,9 @@
  * timestamps, the computed free-cancel deadline, a filtered list, and the
  * duplicate check that keeps a retried create from making a second row.
  */
-import { assertEquals } from "jsr:@std/assert@^1.0.19";
+import { assertEquals, assertStringIncludes } from "jsr:@std/assert@^1.0.19";
 import {
+  API_ERROR_HINTS,
   findDuplicate,
   findSameDay,
   jst,
@@ -701,4 +702,29 @@ Deno.test("view: a trip lists what is decided but not yet booked, earliest first
     ["PARK", "parking", "2026-12-19T08:00:00+09:00", null],
     ["CAR", "car", "2026-12-19T14:00:00+09:00", null],
   ]);
+});
+
+Deno.test("web-api view: a policy's source is shown, and a name marked 未確認 needs a check", () => {
+  const from = {
+    text: "公式の規定",
+    at: "2026-12-01T00:00:00.000Z",
+    checkedAt: null,
+    checkedBy: null,
+  };
+  const out = presentList(
+    [
+      row({ id: "S", policy: "free24", policyFrom: from }),
+      row({ id: "N", service: "羽田の駐車場（名称未確認）" }),
+    ],
+    listFilterSchema.parse({}),
+    NOW,
+  );
+  const by = Object.fromEntries(out.reservations.map((r) => [r.id, r]));
+  assertEquals(by.S!.policyFrom, from);
+  assertEquals(by.N!.needsCheck.includes("名前が未確認"), true);
+  assertEquals(by.S!.needsCheck.includes("名前が未確認"), false);
+});
+
+Deno.test("web-api view: refused edits explain that an editing member may change the policy", () => {
+  assertStringIncludes(API_ERROR_HINTS.forbidden!, "編集できる");
 });

@@ -843,3 +843,99 @@ Deno.test("web-api MCP tools share a whole trip", async () => {
     assertEquals(calls[2]?.url, `${path}/members/me`);
   });
 });
+
+const SRC = "JR東日本 払戻し: 発車前まで手数料340円";
+
+Deno.test("web-api MCP: a concrete policy without a source is refused before the API is called", async () => {
+  const { calls, fetchFn } = fakeApi();
+  await withClient(fetchFn, async (client) => {
+    const upd = await client.callTool({
+      name: "update_reservation",
+      arguments: { id: "R1", policy: "free24" },
+    });
+    assertEquals(upd.isError, true);
+    assertStringIncludes(JSON.stringify(upd.content), "policyFrom");
+    const crt = await client.callTool({
+      name: "create_reservation",
+      arguments: { service: "宿", startsAt: "2026-12-19T15:00:00+09:00", policy: "none" },
+    });
+    assertEquals(crt.isError, true);
+    assertEquals(calls.filter((c) => c.method !== "GET").length, 0);
+  });
+});
+
+Deno.test("web-api MCP: unknown needs no source; a source and a check travel to the API", async () => {
+  const { calls, fetchFn } = fakeApi();
+  await withClient(fetchFn, async (client) => {
+    await client.callTool({
+      name: "update_reservation",
+      arguments: { id: "R1", policy: "unknown" },
+    });
+    await client.callTool({
+      name: "update_reservation",
+      arguments: { id: "R1", policy: "none", policyFrom: SRC, policyChecked: true },
+    });
+    await client.callTool({
+      name: "create_reservation",
+      arguments: {
+        service: "宿",
+        startsAt: "2026-12-19T15:00:00+09:00",
+        policy: "none",
+        policyFrom: SRC,
+      },
+    });
+    const patches = calls.filter((c) => c.method === "PATCH").map((c) => c.body);
+    assertEquals(patches[0], { policy: "unknown" });
+    assertEquals(patches[1], { policy: "none", policyFrom: SRC, policyChecked: true });
+    const post = calls.find((c) => c.method === "POST")!.body as Record<string, unknown>;
+    assertEquals([post.policy, post.policyFrom], ["none", SRC]);
+  });
+});
+
+Deno.test("web-api MCP: bookings carry the policy and its source to every row", async () => {
+  const { calls, fetchFn } = fakeApi();
+  await withClient(fetchFn, async (client) => {
+    const base = {
+      service: "JAL665",
+      kind: "flight",
+      startsAt: "2026-12-19T12:05:00+09:00",
+      policy: "free24",
+      policyFrom: SRC,
+    };
+    await client.callTool({
+      name: "create_reservation",
+      arguments: {
+        ...base,
+        bookings: [{ people: 2 }, { people: 2, policy: "none", policyFrom: "別の出典" }],
+      },
+    });
+    const posts = calls.filter((c) => c.method === "POST").map((c) =>
+      c.body as Record<string, unknown>
+    );
+    assertEquals(posts.map((p) => [p.policy, p.policyFrom]), [["free24", SRC], [
+      "none",
+      "別の出典",
+    ]]);
+    const bad = await client.callTool({
+      name: "create_reservation",
+      arguments: {
+        service: "JAL665",
+        startsAt: "2026-12-19T12:05:00+09:00",
+        bookings: [{ people: 2 }, { people: 2, policy: "none" }],
+      },
+    });
+    assertEquals(bad.isError, true);
+  });
+});
+
+Deno.test("web-api MCP: the tools ask for a source instead of saying never to fill a policy", async () => {
+  const { fetchFn } = fakeApi();
+  await withClient(fetchFn, async (client) => {
+    const tools = (await client.listTools()).tools;
+    const create = tools.find((t: { name: string }) => t.name === "create_reservation")!;
+    assertStringIncludes(create.description!, "policyFrom");
+    assertEquals(create.description!.includes("規定はユーザーに確認して"), false);
+    const tpl = tools.find((t: { name: string }) => t.name === "save_policy_template")!;
+    assertStringIncludes(tpl.description!, "確かめていない");
+  });
+});

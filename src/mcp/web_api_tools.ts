@@ -79,8 +79,30 @@ const POLICY_DESC =
   '例「3日前まで無料、そのあと50%、当日100%」= {"stages":[{"h":72,"pct":0},{"h":24,"pct":50},{"h":0,"pct":100}]}、' +
   '「5日前まで無料、以降は全額」= {"stages":[{"h":120,"pct":0},{"h":0,"pct":100}]}、' +
   '航空券「55日前まで5%、それ以降は50%」= {"stages":[{"h":1320,"pct":5},{"h":0,"pct":50}]}。' +
-  "料率の基準が支払額と違う（税抜運賃の◯%、1人あたりの手数料など）ときも、いちばん近い段階で入れ、正確な基準は" +
-  "notes に書く（unknown のままだと期限を見張れない）";
+  "料率の基準が支払額と違う（税抜運賃の◯%、1人あたりの手数料など）ときや定額の手数料も、いちばん近い段階で入れ、" +
+  "正確な決まりは policyFrom に書く（unknown のままだと期限を見張れない）。" +
+  "unknown 以外を入れるときは policyFrom が要る";
+
+const POLICY_FROM_DESC =
+  "キャンセル規定をどこで確かめたか（公式の規定ページの名前か URL、予約確認メールなど）と、確かめた正確な決まり" +
+  "（定額の手数料など、policy の段階で表しきれないこと）。1〜200字。policy に unknown 以外を入れるときは必ず書く。" +
+  "公式の規定ページや予約確認メールで確かめていない推測なら、policy を入れずにユーザーに聞く。" +
+  "本人から聞いた規定なら「〇〇さんに確認（12/2）」と書き、policyChecked: true を付ける。" +
+  "家族には「出典：…」と見え、「合ってる」で確かめてもらう";
+const POLICY_CHECKED_DESC =
+  "本人が自分で規定を言った・確かめたときだけ true（出典を確かめ済みとして入れ、家族の確かめるやることを出さない）";
+
+/** A concrete policy must say where it was checked; an unknown one needs nothing. */
+function missingSource(policy: unknown, policyFrom: string | null | undefined): boolean {
+  return policy !== undefined && policy !== "unknown" && !(policyFrom ?? "").trim();
+}
+const SOURCE_REQUIRED = [{
+  path: ["policyFrom"],
+  message:
+    "キャンセル規定を入れるときは、どこで確かめたか（ページ名か URL・正確な決まり）を policyFrom に書く。" +
+    "本人から聞いたなら「〇〇さんに確認（日付）」と書き、policyChecked: true を付ける。" +
+    "確かめられなければ policy を入れずにユーザーに聞く",
+}];
 
 // 「10月27日 19時」のような自然文は受け付けない（issue #2）。モデルはそのまま渡しがち
 // なので、説明文で ISO に直してから渡すことを求め、zod で API に届く前に弾く。
@@ -167,6 +189,9 @@ const bookingInput = z.object({
     "この予約の運賃（上の fare と違うときだけ）",
   ),
   policy: webPolicyInputSchema.optional().describe("この予約の規定（上の policy と違うときだけ）"),
+  policyFrom: z.string().max(200).optional().describe(
+    "この予約の規定の出典（上の policyFrom と違うときだけ）",
+  ),
 });
 
 const createInput = z.object({
@@ -194,6 +219,8 @@ const createInput = z.object({
   amount: z.number().int().min(0).nullable().default(null).describe("金額（円、0 以上の整数）"),
   location: z.string().nullable().default(null).describe("場所（店名・住所、任意）"),
   policy: webPolicyInputSchema.default("unknown").describe(POLICY_DESC),
+  policyFrom: z.string().max(200).nullable().default(null).describe(POLICY_FROM_DESC),
+  policyChecked: z.boolean().default(false).describe(POLICY_CHECKED_DESC),
   confirmed: z.boolean().default(false).describe(
     "true で確定（これに決めている）として登録。迷っているものは false のまま（候補）。" +
       "決めたかどうかと、予約が取れているか（booked）は別に指定する",
@@ -250,6 +277,8 @@ const patchInput = z.object({
   amount: z.number().int().min(0).nullable().optional().describe("金額（円、0 以上の整数）"),
   location: z.string().nullable().optional().describe("場所（店名・住所。null で消す）"),
   policy: webPolicyInputSchema.optional().describe(POLICY_DESC),
+  policyFrom: z.string().max(200).optional().describe(POLICY_FROM_DESC),
+  policyChecked: z.boolean().optional().describe(POLICY_CHECKED_DESC),
   rank: z.number().int().min(1).max(99).nullable().optional().describe(
     "希望順（1 が第1希望）。どれか1つにする組（一覧の overlaps や同じプランの候補）の中で、家族が" +
       "どれを一番取りたいか。共有している人にも同じ順で見える。null で外す",
@@ -518,6 +547,7 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
         ref: b.ref,
         fare: b.fare ?? input.fare,
         policy: b.policy ?? input.policy,
+        policyFrom: b.policyFrom ?? input.policyFrom,
       });
       if (!("res" in r)) return r;
       if (!r.res.ok) {
@@ -557,9 +587,10 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
         "台帳に予約を登録する（confirmed=true で確定として登録。確定は家族のカレンダーにも反映される）。" +
         "同じ店・同じ日の予約が既にあっても登録は行い、応答の warning と similar で知らせる" +
         "（同じ宿を別々に予約することもあるので止めない。入れ直しかどうかはユーザーに確かめる）。" +
-        "キャンセル規定の決め方: 分かれば policy に入れる。分からなければ省略する（施設の既定規定が保存されて" +
-        'いれば自動で適用され、応答の policySource が "template" になる）。それでも policySource が ' +
-        '"unknown" で hint が返ったら、規定はユーザーに確認して update_reservation の policy で入れる' +
+        "キャンセル規定の決め方: 公式の規定ページや予約確認メールで確かめたら policy に入れ、どこで確かめたかを" +
+        " policyFrom に書く。分からなければ省略する（施設の既定規定が保存されていれば自動で適用され、応答の" +
+        ' policySource が "template" になる）。それでも policySource が "unknown" で hint が返ったら、公式の規定を' +
+        "調べて update_reservation の policy と policyFrom で入れる。調べても確かめられなければユーザーに聞く" +
         "（不明のままだとキャンセル期限を見張れない）。" +
         "1つの便や宿を、人数や運賃ごとに別々に予約したとき（例: 家族4人で2席ずつ別々に購入）は、bookings に予約ごとの" +
         "people・amount・ref を並べて1回で登録する（予約ごとに1件ずつの記録になり、画面では1つの便の下に並ぶ）。" +
@@ -573,6 +604,12 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
       const parsed = createInput.safeParse(args ?? {});
       if (!parsed.success) return invalidArgs(parsed.error.issues);
       const { bookings, ...input } = parsed.data;
+      const parts: { policy?: unknown; policyFrom?: string | undefined }[] = bookings ?? [{}];
+      if (
+        parts.some((b) => missingSource(b.policy ?? input.policy, b.policyFrom ?? input.policyFrom))
+      ) {
+        return invalidArgs(SOURCE_REQUIRED);
+      }
       // Look first, create regardless (owner 2026-11-12: 「同じ宿の同じプランを別で
       // 予約することもあるから、通知であくまでブロックはしない」). A family books
       // the same inn twice on purpose; whether a look-alike is a mistake is for
@@ -672,6 +709,8 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
       const parsed = patchInput.safeParse(args ?? {});
       if (!parsed.success) return invalidArgs(parsed.error.issues);
       const { id, ...patch } = parsed.data;
+      if (missingSource(patch.policy, patch.policyFrom)) return invalidArgs(SOURCE_REQUIRED);
+      if (patch.policyChecked !== true) delete patch.policyChecked; // the API takes only true
       return callApi(cfg, "PATCH", `/api/reservations/${id}`, patch);
     },
   );
@@ -780,7 +819,8 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
     "save_policy_template",
     {
       description:
-        "施設の既定規定を保存する（同じ施設なら上書き。以後その施設の予約はこの規定を初期値にできる）",
+        "施設の既定規定を保存する（同じ施設なら上書き。以後その施設の予約はこの規定を初期値にできる）。" +
+        "出典つきで入れてまだ家族が確かめていない規定（policyFrom.checkedAt が null）は、既定に保存しない",
       inputSchema: templateInput.passthrough(),
     }, // deno-lint-ignore no-explicit-any
     (args: any) => {

@@ -28,7 +28,7 @@ import {
   stagesOf,
   type WebPolicy,
 } from "../web/policy.ts";
-import { type WebKind, type WebStatus, webStatusSchema } from "../web/store.ts";
+import { type WebKind, type WebPolicyFrom, type WebStatus, webStatusSchema } from "../web/store.ts";
 
 /** The row shape this module reads — the API's reservation, loosely. */
 export interface ApiReservation {
@@ -57,6 +57,8 @@ export interface ApiReservation {
     | { action: "cancel" | "confirm"; byName: string; at: string; note?: string | null }
     | null;
   policy: WebPolicy;
+  /** Where the policy was checked (null when a person entered it). Older servers omit it. */
+  policyFrom?: WebPolicyFrom | null;
   status: WebStatus;
   shared?: { ownerDisplayName: string; role: string };
 }
@@ -107,6 +109,8 @@ export interface ModelReservation {
   policy: WebPolicy;
   /** The policy in words, as the app screen shows it (「7日前まで無料 → …」). */
   policyText: string;
+  /** Where the policy was checked, and whether a person confirmed it; null when a person entered it. */
+  policyFrom: WebPolicyFrom | null;
   /** Free-cancellation deadline (+09:00), or null when there is none to watch. */
   freeUntil: string | null;
   /**
@@ -252,6 +256,7 @@ function needsCheck(r: ApiReservation, booked: boolean, nowMs: number): string[]
   if (r.amount === null) out.push("金額が未入力");
   if (r.kind === "stay" && r.endsAt == null) out.push("終了日（チェックアウト日）が未入力");
   if (r.kind === "parking" && r.endsAt == null) out.push("出庫日が未入力");
+  if (r.service.includes("未確認")) out.push("名前が未確認");
   if (r.suggestion) {
     const what = r.suggestion.action === "cancel" ? "キャンセル" : "確定";
     out.push(
@@ -575,6 +580,7 @@ export function presentReservation(r: ApiReservation, nowMs: number): ModelReser
     needsCheck: needsCheck(r, booked, nowMs),
     policy: r.policy,
     policyText: describePolicy(r.policy),
+    policyFrom: r.policyFrom ?? null,
     freeUntil: deadline === null ? null : jstOfMs(deadline),
     nextCharge: booked ? nextCharge(r.policy, r.startsAt) : null,
     feeSchedule: feeSchedule(r),
@@ -787,7 +793,8 @@ export const API_ERROR_HINTS: Record<string, string> = {
     "相手は plancel に未登録です。先に登録してもらってください（メールアドレスかユーザーIDの完全一致）。",
   cannot_share_with_self: "自分自身には共有できません。",
   forbidden:
-    "この操作は予約のオーナーだけができます（共有された予約では確定・キャンセル・削除・招待は不可）。",
+    "この操作は予約の持ち主だけができます。編集できる共有なら、日時・金額・キャンセル規定などは直せます" +
+    "（確定・キャンセル・削除・招待は持ち主だけ）。見るだけの共有なら suggest_to_owner で頼んでください。",
   invalid: "入力の形式が違います。issues の path と message を見て直してください。",
   "invalid facility name": "施設名が空か長すぎます（100文字まで）。",
   "rate limited": "続けて呼びすぎました。少し待ってからもう一度。",
