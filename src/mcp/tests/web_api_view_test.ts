@@ -26,6 +26,7 @@ function row(over: Partial<WebReservation> = {}): WebReservation {
     amount: 30000,
     location: null,
     notes: null,
+    policyFrom: null,
     timeTentative: false,
     trip: null,
     booked: true,

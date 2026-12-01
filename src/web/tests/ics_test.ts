@@ -14,6 +14,7 @@ const resv = (over: Partial<WebReservation>): WebReservation => ({
   amount: 8000,
   location: null,
   notes: null,
+  policyFrom: null,
   timeTentative: false,
   trip: null,
   booked: true,

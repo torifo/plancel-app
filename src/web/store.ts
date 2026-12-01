@@ -11,7 +11,7 @@
  */
 import { NOTES_MAX } from "./notes.ts";
 import { z } from "zod";
-import { webPolicySchema } from "./policy.ts";
+import { samePolicy, type WebPolicy, webPolicySchema } from "./policy.ts";
 import { isFinished } from "./lifecycle.ts";
 import {
   normalizeInstant,
@@ -54,6 +54,8 @@ export const webLogWhatSchema = z.enum([
   "proposed_confirm",
   "accepted",
   "declined",
+  "policy_set",
+  "policy_checked",
 ]);
 export type WebLogWhat = z.infer<typeof webLogWhatSchema>;
 export const webLogEntrySchema = z.object({
@@ -65,6 +67,20 @@ export const webLogEntrySchema = z.object({
 });
 export type WebLogEntry = z.infer<typeof webLogEntrySchema>;
 const LOG_MAX = 30;
+
+/** Where a policy was checked, as one line: 1–200 characters, line breaks and runs of spaces folded. */
+export const webPolicyFromTextSchema = z.string()
+  .transform((s) => s.replace(/\s+/g, " ").trim())
+  .pipe(z.string().min(1).max(200));
+
+/** Where a cancellation policy was checked, and whether a person has confirmed it. */
+export const webPolicyFromSchema = z.object({
+  text: z.string(),
+  at: z.string(),
+  checkedAt: z.string().nullable().default(null),
+  checkedBy: z.string().nullable().default(null),
+});
+export type WebPolicyFrom = z.infer<typeof webPolicyFromSchema>;
 
 export const webReservationSchema = z.object({
   id: z.string().min(1),
@@ -171,6 +187,8 @@ export const webReservationSchema = z.object({
     notifiedAt: z.string().nullable().default(null),
   }).nullable().default(null),
   policy: webPolicySchema,
+  /** Where the policy was checked; null when a person entered it or it is unknown. */
+  policyFrom: webPolicyFromSchema.nullable().catch(null).default(null),
   status: webStatusSchema,
   created_at: z.string(),
   updated_at: z.string(),
@@ -235,6 +253,9 @@ export const webCreateSchema = z.object({
   fare: refSchema.default(null),
   opensAt: readableInstantSchema.nullable().default(null),
   policy: webPolicySchema.default("unknown"),
+  policyFrom: webPolicyFromTextSchema.nullable().default(null),
+  /** The person themself gave the policy: store its source as already checked. */
+  policyChecked: z.boolean().default(false),
   confirmed: z.boolean().default(false),
 });
 
@@ -260,6 +281,8 @@ export const webPatchSchema = z.object({
   rank: z.number().int().min(1).max(99).nullable().optional(),
   opensAt: readableInstantSchema.nullable().optional(),
   policy: webPolicySchema.optional(),
+  policyFrom: webPolicyFromTextSchema.optional(),
+  policyChecked: z.literal(true).optional(),
 });
 
 /** Injected id + clock so handlers stay deterministic in tests. */
@@ -416,7 +439,9 @@ type OptionalCreateField =
   | "people"
   | "ref"
   | "fare"
-  | "opensAt";
+  | "opensAt"
+  | "policyFrom"
+  | "policyChecked";
 
 export async function createReservation(
   kv: Deno.Kv,
@@ -435,6 +460,7 @@ export async function createReservationWithEffects(
   input: WebCreateInput,
   ids: WebIds,
   actor: WebActor = null,
+  checker: string | null = null,
 ): Promise<CreateOutcome> {
   const now = ids.nowIso();
   // 規定が「不明」のときだけ施設の既定規定に落ちる（オーナー 2026-07-27）。
@@ -477,6 +503,13 @@ export async function createReservationWithEffects(
     rank: null,
     suggestion: null,
     policy,
+    policyFrom: nextPolicyFrom(
+      null,
+      policy,
+      { policyFrom: input.policyFrom ?? null, policyChecked: input.policyChecked ?? false },
+      now,
+      checker,
+    ),
     // Confirm through confirmReservation below so create-with-confirmed uses
     // exactly the same transition validation and atomic plan settlement.
     status: "candidate",
@@ -509,6 +542,34 @@ export async function createReservationWithEffects(
   }
 }
 
+/**
+ * The source after a write: a source sent with a policy is set; the same policy keeps its source
+ * (the edit screen resends it on every save); a different policy without a source drops it.
+ */
+export function nextPolicyFrom(
+  cur: WebReservation | null,
+  nextPolicy: WebPolicy,
+  input: { policyFrom?: string | null | undefined; policyChecked?: boolean | undefined },
+  now: string,
+  checker: string | null,
+): WebPolicyFrom | null {
+  if (nextPolicy === "unknown") return null;
+  const checked = input.policyChecked === true;
+  if (typeof input.policyFrom === "string") {
+    return {
+      text: input.policyFrom,
+      at: now,
+      checkedAt: checked ? now : null,
+      checkedBy: checked ? checker : null,
+    };
+  }
+  if (cur === null || !samePolicy(cur.policy, nextPolicy) || cur.policyFrom === null) return null;
+  if (checked && cur.policyFrom.checkedAt === null) {
+    return { ...cur.policyFrom, checkedAt: now, checkedBy: checker };
+  }
+  return cur.policyFrom;
+}
+
 export async function patchReservation(
   kv: Deno.Kv,
   token: string,
@@ -516,6 +577,7 @@ export async function patchReservation(
   patch: z.infer<typeof webPatchSchema>,
   ids: WebIds,
   actor: WebActor = null,
+  checker: string | null = null,
 ): Promise<WebReservation | null> {
   const cur = await getReservation(kv, token, id);
   if (cur === null) return null;
@@ -557,6 +619,13 @@ export async function patchReservation(
     updated_at: ids.nowIso(),
     updated_by: actor,
   };
+  next.policyFrom = nextPolicyFrom(
+    cur,
+    next.policy,
+    { policyFrom: patch.policyFrom, policyChecked: patch.policyChecked },
+    next.updated_at,
+    checker,
+  );
   await put(kv, token, next);
   return next;
 }
@@ -899,6 +968,7 @@ export async function mergeReservations(
   };
   if (a.policy === "unknown" && b.policy !== "unknown") {
     next.policy = b.policy;
+    next.policyFrom = b.policyFrom; // the source follows the policy it describes
     filled.push("policy");
   }
   if (b.notes !== null && !(a.notes ?? "").includes(b.notes)) {

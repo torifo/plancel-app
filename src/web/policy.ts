@@ -108,6 +108,11 @@ export function normalizePolicy(policy: WebPolicy): WebPolicy {
   return presetNameOf(stages) ?? { stages };
 }
 
+/** Same policy once normalized (a table equal to a preset is that preset). */
+export function samePolicy(a: WebPolicy, b: WebPolicy): boolean {
+  return JSON.stringify(normalizePolicy(a)) === JSON.stringify(normalizePolicy(b));
+}
+
 /** The stages of any policy — null ONLY for "unknown". */
 export function stagesOf(policy: WebPolicy): WebPolicyStage[] | null {
   if (typeof policy !== "string") return normalizeStages(policy.stages);
