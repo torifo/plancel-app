@@ -286,7 +286,8 @@ const patchInput = z.object({
 });
 
 const ROLE_DESC =
-  '共有相手の権限: "viewer"（見るだけ・既定）/ "editor"（編集もできる）。確定・キャンセル・削除・' +
+  '共有相手の権限: "viewer"（見るだけ・既定）/ "editor"（編集もできる）。viewer もキャンセル規定' +
+  "（policy・policyFrom・policyChecked）だけは直せ、直した人が記録に残る。確定・キャンセル・削除・" +
   "招待・権限変更はどちらの権限でもオーナー専用";
 
 const shareInput = z.object({
@@ -702,7 +703,8 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
     {
       description:
         "予約の内容（店名・日時・時刻が仮かどうか・金額・場所・プラン・旅行名・規定・メモ・希望順）を編集する。" +
-        "渡した項目だけが変わる。確定済みの予約の変更は家族のカレンダーにも反映される",
+        "渡した項目だけが変わる。確定済みの予約の変更は家族のカレンダーにも反映される。" +
+        "見るだけ（viewer）で共有された予約は、policy・policyFrom・policyChecked だけを渡せば直せる",
       inputSchema: patchInput.passthrough(),
     }, // deno-lint-ignore no-explicit-any
     (args: any) => {

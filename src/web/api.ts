@@ -95,6 +95,7 @@ import {
   tripShareView,
 } from "./trip-share.ts";
 import { FARE_PRESETS, farePolicy, findFare } from "./fares.ts";
+import { describePolicy, samePolicy } from "./policy.ts";
 import {
   addMember,
   cleanupReservationShares,
@@ -250,7 +251,7 @@ async function memberGate(
   kv: Deno.Kv,
   actor: WebUser | null,
   resvId: string,
-  need: "edit",
+  need: "edit" | "policy",
 ): Promise<MemberGrant | Response>;
 async function memberGate(
   kv: Deno.Kv,
@@ -262,11 +263,12 @@ async function memberGate(
   kv: Deno.Kv,
   actor: WebUser | null,
   resvId: string,
-  need: "edit" | "owner",
+  need: "edit" | "policy" | "owner",
 ): Promise<MemberGrant | Response> {
   const share = actor === null ? null : await findShare(kv, actor.id, resvId);
   if (share === null) return json({ error: "not found" }, 404);
-  if (need === "owner" || share.role !== "editor") {
+  // A viewer may still fix the cancellation policy; the log names who did (owner 2026-12-07).
+  if (need === "owner" || (need === "edit" && share.role !== "editor")) {
     return json({ error: "forbidden", reason: "role", role: share.role }, 403);
   }
   const ownerUser = await getUser(kv, share.ownerUserId);
@@ -313,6 +315,13 @@ function sourceWithoutPolicyRefused(): Response {
     error: "invalid",
     issues: [{ path: ["policyFrom"], message: "policyFrom は policy と一緒に送る" }],
   }, 400);
+}
+/** The fields a viewer member may write: only the cancellation policy. */
+const POLICY_KEYS = new Set(["policy", "policyFrom", "policyChecked"]);
+/** The log line for a policy change: what it now says, and where it was checked. */
+function policyNote(r: WebReservation): string {
+  const what = r.policy === "unknown" ? "不明に戻した" : describePolicy(r.policy);
+  return r.policyFrom === null ? what : `${what} / 出典：${r.policyFrom.text}`;
 }
 
 export async function handleWebApi(
@@ -493,7 +502,7 @@ export async function handleWebApi(
       }
       const r = outcome.reservation;
       await logIt(token, r.id, "created");
-      if (r.policyFrom !== null) await logIt(token, r.id, "policy_set", r.policyFrom.text);
+      if (r.policyFrom !== null) await logIt(token, r.id, "policy_set", policyNote(r));
       mutated(r.id);
       if (owner !== null) await shareIfInTrip(kv, owner, r.trip, ids);
       // Where the policy came from, and a nudge when nobody knows it. The MCP
@@ -971,7 +980,9 @@ export async function handleWebApi(
       let ledger = token;
       let prev = await getReservation(kv, token, id);
       if (prev === null) {
-        const grant = await memberGate(kv, user, id, "edit");
+        const keys = raw !== null && typeof raw === "object" ? Object.keys(raw) : [];
+        const policyOnly = keys.length > 0 && keys.every((k) => POLICY_KEYS.has(k));
+        const grant = await memberGate(kv, user, id, policyOnly ? "policy" : "edit");
         if (grant instanceof Response) return grant;
         ledgerOwner = grant.ownerUser;
         ledger = grant.ledger;
@@ -993,10 +1004,13 @@ export async function handleWebApi(
       }
       if (r === null) return json({ error: "not found" }, 404);
       if (nowBooked) r = (await logIt(ledger, id, "booked")) ?? r;
-      // A source newly set (or replaced) is logged once; a check is logged when it first lands.
+      // A changed policy or a new source is logged with who did it; a check is logged when it first lands.
       const was = prev.policyFrom, is = r.policyFrom;
-      if (is !== null && (was === null || was.text !== is.text || was.at !== is.at)) {
-        r = (await logIt(ledger, id, "policy_set", is.text)) ?? r;
+      if (
+        !samePolicy(prev.policy, r.policy) ||
+        (is !== null && (was === null || was.text !== is.text || was.at !== is.at))
+      ) {
+        r = (await logIt(ledger, id, "policy_set", policyNote(r))) ?? r;
       } else if (is !== null && was !== null && was.checkedAt === null && is.checkedAt !== null) {
         r = (await logIt(ledger, id, "policy_checked")) ?? r;
       }

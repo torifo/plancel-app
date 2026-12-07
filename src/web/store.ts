@@ -168,8 +168,13 @@ export const webReservationSchema = z.object({
   fare: z.string().nullable().default(null),
   /** When booking opens (タイムズカーは2週間前の同時刻から, a car park from 0:00 on a set day); only for one not booked yet. */
   opensAt: z.string().nullable().default(null),
-  /** Who did what, oldest first (at most 30). An unreadable list reads as empty. */
-  log: z.array(webLogEntrySchema).catch([]).default([]),
+  /** Who did what, oldest first (at most 30). An entry of an unknown kind is dropped alone, so a rollback keeps the rest. */
+  log: z.array(z.unknown()).catch([]).default([]).transform((xs) =>
+    xs.flatMap((x) => {
+      const e = webLogEntrySchema.safeParse(x);
+      return e.success ? [e.data] : [];
+    })
+  ),
   /**
    * A member's proposal to the owner — cancel it, or confirm it (owner
    * 2026-11-13: how to recommend cancelling a booking someone invited you to).
@@ -557,7 +562,10 @@ export function nextPolicyFrom(
 ): WebPolicyFrom | null {
   if (nextPolicy === "unknown") return null;
   const checked = input.policyChecked === true;
-  if (typeof input.policyFrom === "string") {
+  // The same policy and source sent again (an AI re-checking) keeps the family's 「確かめた」.
+  const resent = typeof input.policyFrom === "string" && cur !== null && cur.policyFrom !== null &&
+    cur.policyFrom.text === input.policyFrom && samePolicy(cur.policy, nextPolicy);
+  if (typeof input.policyFrom === "string" && !resent) {
     return {
       text: input.policyFrom,
       at: now,

@@ -73,7 +73,7 @@ Deno.test("policy_from: a policy with a source is stored and logged as policy_se
     assertEquals(after.policyFrom.text, SRC);
     assertEquals(after.policyFrom.checkedAt, null);
     assertEquals(after.log.at(-1).what, "policy_set");
-    assertEquals(after.log.at(-1).note, SRC);
+    assertEquals(after.log.at(-1).note, `いつでも4% / 出典：${SRC}`);
   });
 });
 
@@ -147,7 +147,7 @@ Deno.test("policy_from: checking records who checked, once", async () => {
   });
 });
 
-Deno.test("policy_from: an editing family member checks the owner's record; a viewer gets 403", async () => {
+Deno.test("policy_from: an editing family member checks the owner's record; a viewer may too (owner 2026-12-07)", async () => {
   await withKv(async (kv) => {
     const ids = makeAuthIds();
     const u = await owner(kv, ids);
@@ -157,12 +157,12 @@ Deno.test("policy_from: an editing family member checks the owner's record; a vi
     await asUser(kv, ids, u, "POST", `${BASE}/${r.id}/members`, { q: "e@x.jp", role: "editor" });
     await asUser(kv, ids, u, "POST", `${BASE}/${r.id}/members`, { q: "v@x.jp" });
 
-    const denied = await asUser(kv, ids, viewer, "PATCH", `${BASE}/${r.id}`, {
-      policyChecked: true,
-    });
-    assertEquals(denied.status, 403);
     const ok = await asUser(kv, ids, editor, "PATCH", `${BASE}/${r.id}`, { policyChecked: true });
     assertEquals(ok.status, 200);
+    const again = await asUser(kv, ids, viewer, "PATCH", `${BASE}/${r.id}`, {
+      policyChecked: true,
+    });
+    assertEquals(again.status, 200);
     const mine = (await (await asUser(kv, ids, u, "GET", BASE)).json()).reservations[0];
     assertEquals(mine.policyFrom.checkedBy, "母");
   });
@@ -207,5 +207,18 @@ Deno.test("policy_from: a source sent with an unknown policy is not attached to 
     assertEquals(res.body.reservation.policyFrom, null);
     const list = (await (await asUser(kv, ids, u, "GET", BASE)).json()).reservations;
     assertEquals(list[0].log.some((e: { what: string }) => e.what === "policy_set"), false);
+  });
+});
+
+Deno.test("policy log: a policy changed without a source is logged with what it now says", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const u = await owner(kv, ids);
+    const res = await create(kv, ids, u, { policy: "unknown" });
+    const id = res.body.reservation.id;
+    await asUser(kv, ids, u, "PATCH", `${BASE}/${id}`, { policy: "free24" });
+    const got = (await (await asUser(kv, ids, u, "GET", BASE)).json()).reservations[0];
+    assertEquals(got.log.at(-1).what, "policy_set");
+    assertEquals(got.log.at(-1).note, "前日まで無料 → 当日100%");
   });
 });

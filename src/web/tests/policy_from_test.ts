@@ -88,3 +88,32 @@ Deno.test("policyFrom text: one line, trimmed, 1 to 200 characters", () => {
   assertEquals(webPolicyFromTextSchema.safeParse("x".repeat(201)).success, false);
   assertEquals(webPolicyFromTextSchema.parse("x".repeat(200)).length, 200);
 });
+
+Deno.test("policyFrom: the same policy and source sent again keeps the source and its check", () => {
+  const checked = webReservationSchema.parse({
+    ...FIRST,
+    policyFrom: { ...FROM, checkedAt: "2026-12-01T09:00:00.000Z", checkedBy: "母" },
+  });
+  assertEquals(
+    nextPolicyFrom(checked, "free24", { policyFrom: FROM.text }, NOW, "AI"),
+    checked.policyFrom,
+  );
+  assertEquals(
+    nextPolicyFrom(checked, "free24", { policyFrom: "別のページ" }, NOW, "AI")?.checkedAt,
+    null,
+  );
+  assertEquals(
+    nextPolicyFrom(checked, "none", { policyFrom: FROM.text }, NOW, "AI")?.checkedAt,
+    null,
+  );
+});
+
+Deno.test("log: an entry of a kind this version does not know is dropped alone", () => {
+  const known = { at: NOW, by: null, byName: "母", what: "created" as const, note: null };
+  const r = webReservationSchema.parse({
+    ...FIRST,
+    log: [known, { ...known, what: "later_kind" }, known],
+  });
+  assertEquals(r.log, [known, known]);
+  assertEquals(webReservationSchema.parse({ ...FIRST, log: "broken" }).log, []);
+});

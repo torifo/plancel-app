@@ -215,6 +215,35 @@ Deno.test("viewer cannot edit / confirm / cancel / delete a shared reservation (
   });
 });
 
+Deno.test("viewer may fix only the cancellation policy, and the log names them (owner 2026-12-07)", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const { owner, member, rid } = await shared(kv, ids, "viewer");
+    const policy = { stages: [{ h: 72, pct: 0 }, { h: 0, pct: 100 }] };
+    const path = `${BASE}/${rid}`;
+    assertEquals(
+      (await asUser(kv, ids, member, "PATCH", path, { policy, policyFrom: "宿の公式サイト" }))
+        .status,
+      200,
+    );
+    assertEquals(
+      (await asUser(kv, ids, member, "PATCH", path, { policyChecked: true })).status,
+      200,
+    );
+    assertEquals(
+      (await asUser(kv, ids, member, "PATCH", path, { policy: "none", service: "改ざん" })).status,
+      403,
+    );
+    const r = (await (await asUser(kv, ids, owner, "GET", BASE)).json()).reservations[0];
+    assertEquals(r.service, "宿");
+    const set = r.log.filter((e: { what: string }) => e.what === "policy_set");
+    assertEquals(set.length, 1);
+    assertEquals(set[0].by, member.id);
+    assertStringIncludes(set[0].note, "出典：宿の公式サイト");
+    assertEquals(r.log.at(-1).what, "policy_checked");
+  });
+});
+
 Deno.test("editor patches the OWNER's record and fires the owner's calendar sync", async () => {
   await withKv(async (kv) => {
     const ids = makeAuthIds();

@@ -1160,6 +1160,11 @@
       color: var(--lamp-ink);
     }
     /* ═══ キャンセル規定フォーム ═══ */
+    /* 見るだけの家族が規定だけを直すとき（本人 2026-12-07）。キャンセル料の欄だけを見せる。 */
+    #addOverlay.pol-only .modal > :not(.modal-head):not(.modal-foot):not(.pol-sec),
+    #addOverlay.pol-only .pol-sec > :not(.pol-lb):not(#polModes):not(#polBody) {
+      display: none !important;
+    }
     .pol-modes {
       display: flex;
       flex-wrap: wrap;
@@ -4146,7 +4151,7 @@
           <input id="f_location" placeholder="住所や地名。入れると地図リンクになります">
           <div class="hint" style="margin:4px 0 0">Googleマップの共有リンクを貼ると、その1点をそのまま開けます。</div>
         </div>
-        <div class="fsec">
+        <div class="fsec pol-sec">
           <div class="fsec-title">予約と料金</div>
           <!-- 予約ごとの欄（オーナー 2026-11-13「最初から分けて取ったぶんはネストして見えるように」
                「メモでなんでも説明すると入力の手間が大きすぎる」）。分けて取った便・宿は、
@@ -4168,7 +4173,7 @@
           <button type="button" class="btn-ghost bk-add" id="bkAdd">＋別に取った予約を足す</button>
           <div class="hint" id="bkHint" style="margin:4px 0 0">4人で行って2人ずつしか取れなかった便などは、予約ごとに行を足して人数・金額・予約番号を入れます。一覧では1つの便の下に並びます。人数が空なら全員分とみなします。</div>
           <div class="hint" id="fareHint" style="margin:4px 0 0">JAL の運賃を選ぶと、その運賃のキャンセル規定が下に入ります（違えば直せます）。</div>
-        <label>キャンセル料</label>
+        <label class="pol-lb">キャンセル料</label>
         <div class="pol-modes" id="polModes">
           <button type="button" class="pol-mode" data-pol="unknown">不明（あとで）</button>
           <button type="button" class="pol-mode" data-pol="none">いつでも無料</button>
@@ -4672,6 +4677,7 @@
     let editingId = null;
     // 開いたときの規定（分けて取ったほかの予約にも、変えたときだけ同じ規定を入れる）。
     let formPolicyAtOpen = "";
+    let policyOnly = false; // 見るだけの家族が規定だけを直しているとき
     // 編集中の予約が持っていた終了時刻（"HH:MM"）。フォームは終了「日」しか見せない
     // ので、読み取れていた時刻をここに退避して保存時に戻す。
     let formEndTime = null;
@@ -6318,7 +6324,10 @@
         b.onclick = () => checkPolicies(b.dataset.policyOk.split(","))
       );
       document.querySelectorAll("[data-edit-policy]").forEach((b) =>
-        b.onclick = () => openAdd(data.find((x) => x.id === b.dataset.editPolicy), { focus: "policy" })
+        b.onclick = () => {
+          const r = data.find((x) => x.id === b.dataset.editPolicy);
+          if (r) openAdd(r, { focus: "policy", policyOnly: !canWriteRow(r) });
+        }
       );
       document.querySelectorAll("[data-todo-on]").forEach((b) =>
         b.onclick = async () => {
@@ -7099,18 +7108,20 @@
     // 規定の出典（どこで・いつ確かめたか）。文字はすべてエスケープし、リンクにするのは http(s) だけ。
     function sourceHtml(text) {
       return String(text).split(/(https?:\/\/[^\s<>"']+)/).map((part, i) =>
-        i % 2 ? `<a href="${esc(part)}" target="_blank" rel="noopener">${esc(part)}</a>` : esc(part)
+        i % 2 ? `<a href="${esc(part)}" target="_blank" rel="noopener noreferrer">${esc(part)}<span aria-hidden="true"> ↗</span></a>` : esc(part)
       ).join("");
     }
     const canWriteRow = (r) => !viewingDemo && !!ME && !ME.viewOnly && (!r.shared || r.shared.role === "editor");
+    // 見るだけの家族も規定だけは直せる（本人 2026-12-07）。
+    const canEditPolicy = () => !viewingDemo && !!ME && !ME.viewOnly;
     // 出典の1行。まだ誰も確かめていなければ、書ける人には「合ってる」を出す。
     function sourceFootHtml(r) {
       const f = r.policyFrom;
       if (!f || unknownPolicy(r)) return "";
       const checked = f.checkedAt
-        ? `・${f.checkedBy ? esc(f.checkedBy) + "さんが" : ""}確かめた`
+        ? (f.checkedBy ? `・${esc(f.checkedBy)}さんが確かめた` : "・確かめ済み")
         : "";
-      const ok = !f.checkedAt && canWriteRow(r)
+      const ok = !f.checkedAt && canEditPolicy()
         ? `<button class="rowbtn" data-policy-ok="${r.id}">合ってる</button>`
         : "";
       return `<div class="sch-foot sch-src">出典：${sourceHtml(f.text)}（${fmtDate(Date.parse(f.at))} 確認${checked}）${ok}</div>`;
@@ -7154,7 +7165,7 @@
       const foot = f
         ? `<div class="sch-foot">${fromFare ? esc(f.note) + "。" : "運賃の規定から直してあります。"}<a href="${
           esc(f.source)
-        }" target="_blank" rel="noopener">JAL の公式の規定</a>（${esc(f.checked || "")} 確認）</div>`
+        }" target="_blank" rel="noopener noreferrer">JAL の公式の規定<span aria-hidden="true"> ↗</span></a>（${esc(f.checked || "")} 確認）</div>`
         : "";
       return `<div class="sch-box"><div class="sch-title">キャンセル料</div><ul class="sch-list">${rows}</ul>${foot}${
         sourceFootHtml(r)
@@ -7255,7 +7266,11 @@
       // オーナー専用なので、editor にも出さない（サーバも 403 で弾く）。
       if (r.shared) {
         const canEdit = r.shared.role === "editor";
-        const shareTools = canEdit ? `<div class="tools"><a data-edit="${r.id}">編集</a></div>` : "";
+        const shareTools = canEdit
+          ? `<div class="tools"><a data-edit="${r.id}">編集</a></div>`
+          : canEditPolicy()
+          ? `<div class="tools"><a data-edit-policy="${r.id}">規定を直す</a></div>`
+          : "";
         // 確定と取り消しは持ち主だけ。共有された側は「提案」までで、持ち主に届く
         // （オーナー 2026-11-13「招待してもらった宿のプランをキャンセルに推奨する方法」）。
         const live = r.status === "candidate" || r.status === "confirmed";
@@ -8037,7 +8052,7 @@
       }
       // 待っている間にユーザーが規定を触った / 施設名を変えたのなら、もう当てない
       if (
-        !j || !j.template || polTouched || tplFacility() !== name ||
+        !j || !j.template || polTouched || policyOnly || tplFacility() !== name ||
         stagesOfPolicy(readPolicy()) !== null
       ) return;
       tplUndoPolicy = readPolicy();
@@ -8239,8 +8254,11 @@
       siblings.forEach((x) => addBookingRow(x));
       syncBookingRows();
       formPolicyAtOpen = JSON.stringify(readPolicy());
+      policyOnly = !!(isEdit && opts && opts.policyOnly);
+      q("#addOverlay").classList.toggle("pol-only", policyOnly);
+      if (policyOnly) q("#addTitle").textContent = `「${r.service}」のキャンセル料`;
       q("#addOverlay").classList.add("on");
-      lookupTemplate(); // 施設名が自動で入ったとき（取り込み・編集）にも既定を当てる
+      if (!policyOnly) lookupTemplate(); // 施設名が自動で入ったとき（取り込み・編集）にも既定を当てる
       if (r && r._addBooking) {
         const el = addBookingRow(null);
         el.scrollIntoView({ block: "center" });
@@ -8369,6 +8387,21 @@
     };
 
     const submitAdd = async () => {
+      if (policyOnly) {
+        // 規定だけを、触ったときだけ送る（見るだけの家族に許されているのはこの欄だけ）。
+        const policy = readPolicy();
+        try {
+          if (JSON.stringify(policy) !== formPolicyAtOpen) {
+            await api("PATCH", `/api/reservations/${editingId}`, { policy });
+          }
+        } catch (e) {
+          failed(e, "保存できませんでした。");
+          return;
+        }
+        closeAll();
+        await refresh();
+        return;
+      }
       const service = q("#f_service").value.trim(), date = q("#f_date").value;
       // 案内の言い方はフォームのラベルと同じにする（駐車場なら入庫日・出庫日）。
       const kf = kindForm(q("#f_kind").value);
