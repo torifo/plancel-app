@@ -2903,6 +2903,11 @@
       outline: 2px solid var(--lamp);
       outline-offset: -2px;
     }
+    a[role="button"]:focus-visible,
+    .startcard:focus-visible {
+      outline: 2px solid var(--lamp);
+      outline-offset: 2px;
+    }
     .alt-row.dragging {
       position: relative;
       z-index: 5;
@@ -4607,6 +4612,27 @@
     // initialization" in every browser, and the page stayed blank for twelve
     // days (src/web/tests/client_boot_test.ts is what now catches that).
     const q = (s) => document.querySelector(s);
+    // href の無い操作リンク（編集・削除・台帳へ戻る など）とはじめの画面のカードを、キーボードでも押せるようにする。
+    // 見た目はそのまま、Tab で止まる印と役割を付け、Enter と Space で押す（行は描き直されるので、変わるたびに付け直す）。
+    const PRESSABLE = "a:not([href]), .startcard";
+    const markPressable = () => {
+      for (const el of document.querySelectorAll(PRESSABLE)) {
+        if (el.hasAttribute("tabindex")) continue;
+        el.tabIndex = 0;
+        el.setAttribute("role", "button");
+      }
+    };
+    markPressable();
+    new MutationObserver(markPressable).observe(document.body, { childList: true, subtree: true });
+    document.addEventListener("keydown", (e) => {
+      if ((e.key !== "Enter" && e.key !== " ") || !(e.target instanceof Element) || !e.target.matches(PRESSABLE)) return;
+      e.preventDefault();
+      // 押しっぱなしの繰り返し、マウスでも押せない間（通信中）、開いている画面の後ろの操作は押さない。
+      const open = [...document.querySelectorAll(".overlay.on")];
+      if (e.repeat || getComputedStyle(e.target).pointerEvents === "none") return;
+      if (open.length && !open.some((o) => o.contains(e.target))) return;
+      e.target.click();
+    });
     // Per-user identity lives in localStorage; the actual data lives server-side in KV keyed by this token.
     function realToken() {
       let t = localStorage.getItem("plancel.token");
