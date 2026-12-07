@@ -15,9 +15,12 @@
  * (different types, different call shapes); what is pinned is that they agree.
  */
 import { assertEquals } from "jsr:@std/assert@^1.0.19";
-import { freeDeadlineMs, pctAt, type WebPolicy } from "../policy.ts";
+import { freeDeadlineMs, stageAt, type WebPolicy } from "../policy.ts";
 import { freeCancellationDeadline, resolvePolicyAt } from "../../core/domain/policy.ts";
 import type { CancellationPolicy } from "../../core/schema/mod.ts";
+
+/** The rate in force (these cases have no fixed-yen stages). */
+const pctAt = (...a: Parameters<typeof stageAt>) => stageAt(...a)?.pct ?? null;
 
 const START = "2026-08-20T19:00:00+09:00";
 const startInstant = Temporal.Instant.from(START);

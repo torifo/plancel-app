@@ -142,10 +142,11 @@ function dueLine(d: Due): string {
   // A deadline implies a readable start (freeDeadlineMs), but the line is built
   // from the stored string again, so it is read the same forgiving way.
   const start = toInstantOrNull(d.resv.startsAt);
-  // ¥0 would read as "free to drop"; an unpriced reservation says so instead.
-  const loss = d.resv.amount === null
+  // ¥0 would read as "free to drop"; an unpriced reservation says so instead (a fixed fee needs no price).
+  const max = maxLossYen(d.resv.policy, d.resv.amount);
+  const loss = d.resv.amount === null && max === 0
     ? "金額未登録"
-    : `期限後の最大キャンセル料 ${yen(maxLossYen(d.resv.policy, d.resv.amount))}`;
+    : `期限後の最大キャンセル料 ${yen(max)}`;
   // Whose it is, when it is not the reader's own: that is who to ask or remind.
   const shared = d.sharedFrom !== null ? `（共有: ${d.sharedFrom}）` : "";
   return `・${d.resv.service}${shared} / 開始 ${

@@ -24,8 +24,10 @@ import {
   describePolicy,
   endOfJstDay,
   freeDeadlineMs,
-  pctAt,
+  isFreeStage,
+  stageAt,
   stagesOf,
+  stageYen,
   type WebPolicy,
 } from "../web/policy.ts";
 import { type WebKind, type WebPolicyFrom, type WebStatus, webStatusSchema } from "../web/store.ts";
@@ -118,19 +120,19 @@ export interface ModelReservation {
    * at what rate. It used to carry the deadline itself under the name `at`, and
    * a model asked 「いつからかかる」 answered a day early (rehearsal, 2026-11-11).
    */
-  nextCharge: { from: string; pct: number } | null;
+  nextCharge: { from: string; pct: number | null; yen: number | null } | null;
   /**
    * The whole fee table as dates: through `until` (inclusive) cancelling costs
-   * `pct`%. The last band ends at the start. `policyText` is the app's short
+   * `pct`% (or a fixed `yen` when `pct` is null). The last band ends at the start. `policyText` is the app's short
    * wording (「2日前まで無料 → 以降100%」) and speaks in days-before; the
    * dates are what a model should quote to a person.
    */
-  feeSchedule: { until: string; pct: number; yen: number | null }[] | null;
+  feeSchedule: { until: string; pct: number | null; yen: number | null }[] | null;
   /**
    * What cancelling right now would cost: the rate in force and, when the
    * amount is known, the yen figure. Null when the policy is unknown.
    */
-  feeNow: { pct: number; yen: number | null } | null;
+  feeNow: { pct: number | null; yen: number | null } | null;
   /** Already over (the day it ends has passed). */
   finished: boolean;
   shared?: { ownerDisplayName: string; role: string };
@@ -169,30 +171,33 @@ export function jst(value: string): string {
  * of the stage after it. Null when nothing is free to lose (unknown, always
  * free, or paid from the outset).
  */
-function nextCharge(policy: WebPolicy, startsAt: string): { from: string; pct: number } | null {
+function nextCharge(
+  policy: WebPolicy,
+  startsAt: string,
+): { from: string; pct: number | null; yen: number | null } | null {
   const stages = stagesOf(policy);
   const start = toInstantOrNull(startsAt);
   if (stages === null || start === null) return null;
-  const lastFree = stages.reduce<number>((acc, s, i) => (s.pct === 0 ? i : acc), -1);
+  const lastFree = stages.reduce<number>((acc, s, i) => (isFreeStage(s) ? i : acc), -1);
   if (lastFree < 0) return null;
   const first = stages[lastFree + 1];
   if (first === undefined) return null;
   // The boundary is the last free millisecond of its day; the fee starts on the next.
   const from = boundaryMs(start.epochMilliseconds, stages[lastFree]!.h) + 1;
-  return { from: jstOfMs(from), pct: first.pct };
+  return { from: jstOfMs(from), pct: first.pct ?? null, yen: first.yen ?? null };
 }
 
 /** Each band of the policy as "through this instant, this rate". */
 function feeSchedule(
   r: ApiReservation,
-): { until: string; pct: number; yen: number | null }[] | null {
+): { until: string; pct: number | null; yen: number | null }[] | null {
   const stages = stagesOf(r.policy);
   const start = toInstantOrNull(r.startsAt);
   if (stages === null || start === null) return null;
   return stages.map((s) => ({
     until: jstOfMs(boundaryMs(start.epochMilliseconds, s.h)),
-    pct: s.pct,
-    yen: r.amount === null ? null : Math.round(r.amount * s.pct / 100),
+    pct: s.pct ?? null,
+    yen: stageYen(s, r.amount),
   }));
 }
 
@@ -208,12 +213,15 @@ function jstEnd(value: string): string {
 }
 
 /** The fee if cancelled at `nowMs` — the question 「いまキャンセルしたらいくら」. */
-function feeNow(r: ApiReservation, nowMs: number): { pct: number; yen: number | null } | null {
+function feeNow(
+  r: ApiReservation,
+  nowMs: number,
+): { pct: number | null; yen: number | null } | null {
   const start = toInstantOrNull(r.startsAt);
   if (start === null) return null;
-  const pct = pctAt(r.policy, start.epochMilliseconds, nowMs);
-  if (pct === null) return null;
-  return { pct, yen: r.amount === null ? null : Math.round(r.amount * pct / 100) };
+  const s = stageAt(r.policy, start.epochMilliseconds, nowMs);
+  if (s === null) return null;
+  return { pct: s.pct ?? null, yen: stageYen(s, r.amount) };
 }
 
 /**

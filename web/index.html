@@ -4190,7 +4190,7 @@
           <div id="pol_stages"></div>
           <div class="pol-line">
             <span class="lb">当日は</span>
-            <span class="pol-in"><input id="pol_todayPct" type="number" min="0" max="100" step="1" inputmode="numeric" aria-label="当日のキャンセル料（%）"><span>%</span></span>
+            <span class="pol-in"><input id="pol_todayPct" type="number" min="0" max="100" step="1" inputmode="numeric" aria-label="当日のキャンセル料"><select id="pol_todayK" aria-label="当日のキャンセル料の単位"><option value="pct">%</option><option value="yen">円</option></select></span>
           </div>
           <button type="button" class="btn-ghost pol-add" id="pol_add">＋段階を足す（例：3日前まで30%）</button>
           <div class="pol-preview" id="pol_preview"></div>
@@ -4883,23 +4883,35 @@
     // ---- キャンセル規定モデル: src/web/policy.ts の写し。ロックステップ必須 ----
     // 規定は プリセット名（unknown / none / free24 / staged）か、任意の段階表
     // {stages:[{h,pct}...]}（h=開始までの残り時間・pct=その境界から内側の料率%）。
+    // 段階は pct の代わりに yen（予約1件ぶんの定額の手数料）でもよい（本人 2026-12-07）。
     const PRESET_STAGES = {
       none: [{ h: 0, pct: 0 }],
       free24: [{ h: 24, pct: 0 }, { h: 0, pct: 100 }],
       staged: [{ h: 168, pct: 0 }, { h: 72, pct: 30 }, { h: 24, pct: 50 }, { h: 0, pct: 100 }],
     };
     const POL_MAX_STAGES = 8;
-    // h 降順・同じ h は後勝ち・内側と同率の段は冗長なので落とす（正規形は一意）
+    const isFreeStage = (s) => (s.yen ?? s.pct) === 0;
+    // 段階の額（円）: 定額はそのまま、料率は金額から（金額が無ければ null）
+    function stageYen(s, amount) {
+      if (s.yen !== undefined) return s.yen;
+      return amount === null ? null : Math.round(amount * (s.pct ?? 0) / 100);
+    }
+    const sameFee = (a, b) => a.pct === b.pct && a.yen === b.yen;
+    const copyStage = (s, h = s.h) => s.yen !== undefined ? { h, yen: s.yen } : { h, pct: s.pct ?? 0 };
+    // 「30%」か「1,000円」
+    const feeLabel = (s) =>
+      s.yen !== undefined ? `${String(s.yen).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}円` : `${s.pct ?? 0}%`;
+    // h 降順・同じ h は後勝ち・内側と同じ料金の段は冗長なので落とす（正規形は一意）
     function normalizeStages(stages) {
       const byBoundary = new Map();
       for (const s of [...stages].sort((a, b) => b.h - a.h)) {
-        byBoundary.set(s.h, { h: s.h, pct: s.pct });
+        byBoundary.set(s.h, copyStage(s));
       }
       const ordered = [...byBoundary.values()];
-      return ordered.filter((s, i) => !ordered[i + 1] || ordered[i + 1].pct !== s.pct);
+      return ordered.filter((s, i) => !ordered[i + 1] || !sameFee(ordered[i + 1], s));
     }
     function sameStages(a, b) {
-      return a.length === b.length && a.every((s, i) => s.h === b[i].h && s.pct === b[i].pct);
+      return a.length === b.length && a.every((s, i) => s.h === b[i].h && sameFee(s, b[i]));
     }
     // プリセットと一致する段階表はプリセット名で保存する（既存データと同じ値になる）
     function presetNameOf(stages) {
@@ -4918,7 +4930,7 @@
     const unknownPolicy = (r) => stagesOf(r) === null;
     const alwaysFree = (r) => {
       const st = stagesOf(r);
-      return !!st && st.every((s) => s.pct === 0);
+      return !!st && st.every(isFreeStage);
     };
     // サーバの toInstantOrNull（src/web/instant.ts）の写し: ISO 8601 だけ読み、オフセット無しは JST。
     // new Date は "2026/10/27 19:00" も読むので、サーバが期限を出さない行に画面だけ期限が出ていた。
@@ -4986,10 +4998,10 @@
     function freeDeadline(r) {
       const st = stagesOf(r);
       if (unbooked(r)) return null; // 未予約: 見張る期限が無い
-      if (!st || !st.some((s) => s.pct > 0)) return null; // 不明 / いつでも無料
-      // 無料期限 = 最後の pct==0 ステージの境界（前日まで無料=前日の終わり）。
+      if (!st || st.every(isFreeStage)) return null; // 不明 / いつでも無料
+      // 無料期限 = 最後の無料ステージの境界（前日まで無料=前日の終わり）。
       // 2026-07-25 修正: 従来の「最初の有料ステージの h」は1段ズレていた。
-      const lastFree = [...st].reverse().find((s) => s.pct === 0);
+      const lastFree = [...st].reverse().find(isFreeStage);
       if (!lastFree) return null; // 最初から有料 — 無料期間なし
       const start = startMs(r);
       if (Number.isNaN(start)) return null; // 開始が読めない（サーバの freeDeadlineMs も null）
@@ -5448,10 +5460,12 @@
       };
       const feeNowText = (r) => {
         if (unbooked(r)) return "¥0";
-        const pct = pctNow(r, now);
-        if (pct === null) return "不明";
-        if (!r.amount) return `${pct}%（金額未定）`;
-        return pct === 0 ? "¥0" : `${yen(Math.round(r.amount * pct / 100))}<span class="sub">${pct}%</span>`;
+        const s = stageNow(r, now);
+        if (s === null) return "不明";
+        if (isFreeStage(s)) return "¥0";
+        const y = stageYen(s, r.amount || null);
+        if (y === null) return `${feeLabel(s)}（金額未定）`;
+        return s.yen !== undefined ? yen(y) : `${yen(y)}<span class="sub">${s.pct}%</span>`;
       };
       const status = (r) =>
         r.status === "confirmed"
@@ -5495,7 +5509,10 @@
       const dls = members.filter((r) => !unbooked(r)).map(freeDeadline)
         .filter((d) => d && d > now).sort((a, b) => a - b);
       const blind = members.filter((r) => !unbooked(r) && unknownPolicy(r));
-      const late = members.some((r) => !unbooked(r) && (pctNow(r, now) || 0) > 0);
+      const late = members.some((r) => {
+        const s = !unbooked(r) && stageNow(r, now);
+        return !!s && !isFreeStage(s);
+      });
       const decide = late
         ? `<div class="decide-note">いまキャンセルすると料金がかかる${w.thing}があります。外す前に、どれにかかるかを確かめてください。</div>`
         : dls.length
@@ -5750,8 +5767,8 @@
     }
     function maxLoss(r) {
       const st = stagesOf(r);
-      if (!r.amount || !st || unbooked(r)) return 0;
-      return Math.round(r.amount * Math.max(...st.map((s) => s.pct)) / 100);
+      if (!st || unbooked(r)) return 0;
+      return Math.max(0, ...st.map((s) => stageYen(s, r.amount ?? null) ?? 0));
     }
     // 「5日前」「前日」「当日」「36時間前」— 人が言う形の境界
     function boundaryLabel(h) {
@@ -5764,18 +5781,18 @@
     function describePolicy(policy) {
       const st = stagesOfPolicy(policy);
       if (!st) return "不明";
-      if (st.every((s) => s.pct === 0)) return "いつでも無料";
+      if (st.every(isFreeStage)) return "いつでも無料";
       const parts = [];
-      const lastFree = [...st].reverse().find((s) => s.pct === 0);
+      const lastFree = [...st].reverse().find(isFreeStage);
       if (lastFree) parts.push(`${boundaryLabel(lastFree.h)}まで無料`);
       // 最後の段階（h=0）は、前の段階が前日までのときだけ「当日」。それより前で
       // 切れているなら前日もこの料率なので「以降」（src/web/policy.ts と同じ決まり）。
       st.forEach((s, i) => {
-        if (s.pct === 0) return;
+        if (isFreeStage(s)) return;
         const prev = st[i - 1];
         // 前の段階が無い（最初から有料）なら予約したときからこの料率なので「いつでも」。
         const last = !prev ? "いつでも" : (prev.h <= 24 ? "当日" : "以降");
-        parts.push(s.h === 0 ? `${last}${s.pct}%` : `${boundaryLabel(s.h)}まで${s.pct}%`);
+        parts.push(s.h === 0 ? `${last}${feeLabel(s)}` : `${boundaryLabel(s.h)}まで${feeLabel(s)}`);
       });
       return parts.join(" → ");
     }
@@ -5996,7 +6013,7 @@
           (u.short > 0 ? `<span class="i-dl warn">あと${u.short}人分足りない</span>` : "") +
           (unknown ? `<span class="i-dl warn">規定が不明 ${unknown}件</span>` : "") +
           (acts.length
-            ? `<span class="i-dl act">◆${fmtDate(acts[0].at)}まで${acts[0].pct === 0 ? "無料" : acts[0].pct + "%"}</span>`
+            ? `<span class="i-dl act">◆${fmtDate(acts[0].at)}まで${acts[0].label}</span>`
             : "");
         const canAdd = !viewingDemo && !(ME && ME.viewOnly) &&
           u.live.every((r) => !r.shared || r.shared.role === "editor");
@@ -6457,26 +6474,31 @@
     }
     // ---- 帳場×宵の帳: 期限バー・やることレールのヘルパー ----
     // 今キャンセルした場合の損失率（%）。規定不明なら null。
-    function pctNow(r, now) {
+    function stageNow(r, now) {
       const st = stagesOf(r);
       if (!st) return null;
       // st は h 降順なので、まだ過ぎていない最初の境界がいま効いている段。境界は
       // 日付の変わり目（boundaryMs）で、期限表示と同じ読み方をする。開始を過ぎたら
       // 最も内側の料率が残る。
       const reached = st.filter((s) => now <= boundaryMs(startMs(r), s.h));
-      return (reached[0] || st[st.length - 1]).pct;
+      return reached[0] || st[st.length - 1];
     }
+    // いま取り消したときの額（円）。規定が不明か、料率で金額が無ければ null。
+    const feeNowYen = (r, now) => {
+      const s = stageNow(r, now);
+      return s ? stageYen(s, r.amount || null) : null;
+    };
     // 無料期限を過ぎた直後に発生する最低キャンセル料
     function penaltyAfterFree(r) {
       const st = stagesOf(r);
-      if (!st || !r.amount) return 0;
-      const paid = st.find((s) => s.pct > 0);
-      return paid ? Math.round(r.amount * paid.pct / 100) : 0;
+      if (!st) return 0;
+      const paid = st.find((s) => !isFreeStage(s));
+      return paid ? stageYen(paid, r.amount || null) ?? 0 : 0;
     }
     // 安く戻れる段階（オーナー 2026-11-13「無料期間がなくても550円とか5%とかみたいに安めに
     // キャンセルできる時はハイライトしたい。逆にもう何やってもキャンセル料がかかる時は何も
     // ハイライトいらない」）。いまの段階が CHEAP_PCT 以下（無料は除く）なら、その段階の
-    // 終わりと、過ぎたあとの料率。定額（550円など）は規定の形でまだ持てない。
+    // 終わりと、過ぎたあとの料金。定額の段階は、金額の CHEAP_PCT 以下（金額が無ければ安い扱い）。
     const CHEAP_PCT = 10;
     function cheapUntil(r, now) {
       if (unbooked(r)) return null;
@@ -6485,23 +6507,27 @@
       if (!st || Number.isNaN(start)) return null;
       const i = st.findIndex((s) => now <= boundaryMs(start, s.h));
       const cur = st[i];
-      if (!cur || cur.pct === 0 || cur.pct > CHEAP_PCT) return null;
+      if (!cur || isFreeStage(cur)) return null;
+      const cheap = cur.yen !== undefined ? !r.amount || cur.yen <= r.amount * CHEAP_PCT / 100 : cur.pct <= CHEAP_PCT;
+      if (!cheap) return null;
       return {
         at: boundaryMs(start, cur.h),
-        pct: cur.pct,
-        yen: r.amount ? Math.round(r.amount * cur.pct / 100) : null,
-        next: st[i + 1] ? st[i + 1].pct : null,
+        pct: cur.pct ?? null,
+        yen: stageYen(cur, r.amount || null),
+        label: feeLabel(cur),
+        fixed: cur.yen !== undefined,
+        next: st[i + 1] ? feeLabel(st[i + 1]) : null,
       };
     }
     // 手を打つ期限: 無料で戻れる期限が先にあればそれ、なければ安く戻れる期限、どちらも
     // なければ null（もう高い — 強調しない）。
     function actDeadline(r, now) {
       const dl = freeDeadline(r);
-      if (dl && dl > now) return { at: dl, pct: 0, yen: 0, next: null };
+      if (dl && dl > now) return { at: dl, pct: 0, yen: 0, label: "無料", fixed: false, next: null };
       return cheapUntil(r, now);
     }
     // 「5%（¥1,400）」— 安い段階の言い方。
-    const cheapText = (a) => `${a.pct}%${a.yen ? `（${yen(a.yen)}）` : ""}`;
+    const cheapText = (a) => a.fixed ? a.label : `${a.label}${a.yen ? `（${yen(a.yen)}）` : ""}`;
     // 「今日→予約日」を損失率で塗り分ける: 0%=safe / 中間=lamp / 100%=danger
     function barGradient(r, now) {
       const st = stagesOf(r);
@@ -6513,7 +6539,10 @@
       for (let i = 0; i < st.length; i++) {
         const from = i === 0 ? 0 : pos(boundaryMs(start, st[i - 1].h));
         const to = pos(boundaryMs(start, st[i].h));
-        if (to > from) segs.push(`${color(st[i].pct)} ${from}% ${to}%`);
+        const s = st[i];
+        // 定額は金額に対する割合で塗る（金額が無ければ「中間」）
+        const p = s.yen === undefined ? s.pct : (s.yen === 0 ? 0 : (r.amount ? s.yen * 100 / r.amount : 50));
+        if (to > from) segs.push(`${color(p)} ${from}% ${to}%`);
       }
       return segs.length ? `linear-gradient(90deg,${segs.join(",")})` : "var(--card2)";
     }
@@ -6572,11 +6601,11 @@
         const dl = freeDeadline(r);
         const a = actDeadline(r, now); // 無料か安く戻れる期限（もう高いなら無し）
         const label = a ? `◆${fmtDate(a.at)} まで` : (dl ? "今日中" : "早めに");
-        const pct = pctNow(r, now);
+        const nowYen = feeNowYen(r, now);
         const ds = unknownPolicy(r)
           ? "規定不明のため損失は未知"
-          : (r.amount
-            ? `今なら ${yen(Math.round(r.amount * (pct || 0) / 100))} · 放置で最大 ${
+          : (nowYen !== null
+            ? `今なら ${yen(nowYen)} · 放置で最大 ${
               yen(maxLoss(r))
             }`
             : "金額未定");
@@ -6650,7 +6679,7 @@
         const pen = penaltyAfterFree(r);
         const after = a.pct === 0
           ? (pen ? `過ぎると最低 ${yen(pen)} かかります。` : "過ぎるとキャンセル料がかかります。")
-          : (a.next !== null ? `過ぎると${a.next}%になります。` : "過ぎるとキャンセル料が上がります。");
+          : (a.next !== null ? `過ぎると${a.next}になります。` : "過ぎるとキャンセル料が上がります。");
         pushTodo(
           { key: `decide1:${r.id}`, kind: "decide1", title: `${r.service} を決める`, r, deadlineMs: dl },
           `<div class="rail-item"><div class="lb">${
@@ -6829,12 +6858,12 @@
         .filter((x) => x.a).sort((x, y) => x.a.at - y.a.at);
       if (ahead.length) {
         const r = ahead[0].r, a = ahead[0].a, dl = a.at, d = daysUntil(dl, now);
-        const what = a.pct === 0 ? "無料キャンセル期限" : `${a.pct}%で戻せる期限`;
+        const what = a.pct === 0 ? "無料キャンセル期限" : `${a.label}で戻せる期限`;
         const lb = d <= 0 ? `◆${what}は今日まで` : (d === 1 ? `◆${what}は明日まで` : `◆${what}まであと${d}日`);
         const pen = penaltyAfterFree(r);
         const after = a.pct === 0
           ? (pen ? `過ぎると最低 ${yen(pen)} かかります。` : "過ぎるとキャンセル料がかかります。")
-          : (a.next !== null ? `過ぎると${a.next}%になります。` : "過ぎるとキャンセル料が上がります。");
+          : (a.next !== null ? `過ぎると${a.next}になります。` : "過ぎるとキャンセル料が上がります。");
         return `<div class="rail-item soft"><div class="lb lamp">${lb}</div><div class="tt"><b>${
           esc(r.service)
         }</b>を${a.pct === 0 ? "¥0" : cheapText(a)}で戻せるのは${fmtDate(dl)}まで</div><div class="ds">${after}それまでは何もしなくて大丈夫です。</div></div>`;
@@ -7021,7 +7050,7 @@
         const a = actDeadline(r, now);
         const call = r.status === "to_cancel" ? "までに連絡で" : "まで";
         if (a) [dlText, dlCls] = [`◆${fmtDate(a.at)}${call}${a.pct === 0 ? "無料" : cheapText(a)}`, " act"];
-        else dlText = `キャンセル料 ${pctNow(r, now)}%`;
+        else dlText = `キャンセル料 ${feeLabel(stageNow(r, now))}`;
       }
       const dup = looksDuplicated(r) ? `<span class="i-flag">同じ予約かも</span>` : "";
       const sg = r.suggestion;
@@ -7150,9 +7179,11 @@
           ? `当日 〜${untilText.slice(untilText.indexOf(" ") + 1)}`
           : `${fmtDate(from + 1)}〜${untilText}`;
         const cls = until < now ? " past" : (from === null || now > from) ? " now" : "";
-        const fee = s.pct === 0
+        const fee = isFreeStage(s)
           ? "無料"
-          : `${s.pct}%${r.amount ? `<span class="sch-yen">${yen(Math.round(r.amount * s.pct / 100))}</span>` : ""}`;
+          : s.yen !== undefined
+          ? yen(s.yen)
+          : `${s.pct}%${r.amount ? `<span class="sch-yen">${yen(stageYen(s, r.amount))}</span>` : ""}`;
         from = until;
         // 1段を1行に: 左に期間（「〜」の後ろで折り返してよい）、右に料率と額（折り返さない）。
         // 表（table）にすると、文字を大きくした端末で期間の列が細くなり「いま」が割れた。
@@ -7217,7 +7248,7 @@
         : `<div class="bar" style="background:${barGradient(r, now)}">${
           act
             ? `<span class="mark" style="left:${freePct}%" title="${
-              act.pct === 0 ? "無料キャンセル期限" : `${act.pct}%で戻れる期限`
+              act.pct === 0 ? "無料キャンセル期限" : `${act.label}で戻れる期限`
             } ${fmtDate(act.at)}"></span>`
             : ""
         }</div>`;
@@ -7235,8 +7266,8 @@
           : act
           ? `◆${fmtDate(act.at)} ${act.pct === 0 ? "¥0" : cheapText(act)}で戻れる最終日`
           // もう高い段階（無料期間なし・終了）: 強調せず、いま取り消したときの額だけ。
-          : `いまキャンセルすると${pctNow(r, now)}%${
-            r.amount ? `（${yen(Math.round(r.amount * pctNow(r, now) / 100))}）` : ""
+          : `いまキャンセルすると${feeLabel(stageNow(r, now))}${
+            stageNow(r, now).yen === undefined && r.amount ? `（${yen(feeNowYen(r, now))}）` : ""
           }`);
       // .mid はモバイルで独立行に回し、色も --ink-2 にする（キャプション読みやすさ）
       const cap = `<div class="bar-cap"><span>今日</span><span class="mid">${mid}</span><span>${
@@ -7817,13 +7848,17 @@
     // 一致すればプリセット名で保存する（既存データと同じ値のまま）。
     let polMode = "unknown"; // unknown | none | free24 | custom
     let polFree = { n: "5", u: "d" };
-    let polRows = []; // [{ n, u, pct }] — 無料期限より内側の段階
+    let polRows = []; // [{ n, u, pct, k }] — 無料期限より内側の段階。k は "pct"（%）か "yen"（円）、値は pct に持つ
     let polToday = "100";
+    let polTodayK = "pct";
     // 上限は1年（サーバの webPolicyStageSchema と同じ）。超えた入力は丸めて弾かせない。
     const POL_MAX_HOURS = 24 * 366;
     const polHours = (n, u) =>
       Math.min(POL_MAX_HOURS, Math.max(0, Math.round(Number(n) * (u === "d" ? 24 : 1))));
     const polPct = (v) => Math.min(100, Math.max(0, Math.round(Number(v) || 0)));
+    const POL_MAX_YEN = 1_000_000; // サーバの MAX_YEN と同じ
+    const polFee = (k, v) =>
+      k === "yen" ? { yen: Math.min(POL_MAX_YEN, Math.max(0, Math.round(Number(v) || 0))) } : { pct: polPct(v) };
     const boundaryToInput = (h) =>
       h % 24 === 0 ? { n: String(h / 24), u: "d" } : { n: String(h), u: "h" };
     function polStages() {
@@ -7837,9 +7872,9 @@
         const h = polHours(row.n, row.u);
         // 有効なのは無料期限より内側（残り時間が短い側）の段階だけ。当日は専用行。
         if (h <= 0 || (freeH !== null && h >= freeH)) continue;
-        stages.push({ h, pct: polPct(row.pct) });
+        stages.push({ h, ...polFee(row.k, row.pct) });
       }
-      stages.push({ h: 0, pct: polPct(polToday) });
+      stages.push({ h: 0, ...polFee(polTodayK, polToday) });
       return normalizeStages(stages);
     }
     // 送信する値: プリセットに一致すればその名前、そうでなければ {stages:[...]}
@@ -7853,6 +7888,7 @@
       polFree = { n: "5", u: "d" };
       polRows = [];
       polToday = "100";
+      polTodayK = "pct";
       // staged も「7日前まで無料 → …」という期限つきの一例なので、開いて見せる。
       if (typeof p === "string" && p !== "staged") {
         polMode = (p === "none" || p === "free24") ? p : "unknown";
@@ -7861,14 +7897,16 @@
       }
       polMode = "custom";
       const st = stagesOfPolicy(p) || [];
-      const lastFree = [...st].reverse().find((s) => s.pct === 0);
+      const lastFree = [...st].reverse().find(isFreeStage);
       polFree = lastFree ? boundaryToInput(lastFree.h) : { n: "", u: "d" };
-      polRows = st.filter((s) => s.pct > 0 && s.h > 0).map((s) => ({
+      polRows = st.filter((s) => !isFreeStage(s) && s.h > 0).map((s) => ({
         ...boundaryToInput(s.h),
-        pct: String(s.pct),
+        pct: String(s.yen ?? s.pct),
+        k: s.yen !== undefined ? "yen" : "pct",
       }));
       const today = st.find((s) => s.h === 0);
-      polToday = String(today ? today.pct : 100);
+      polToday = String(today ? (today.yen ?? today.pct) : 100);
+      polTodayK = today && today.yen !== undefined ? "yen" : "pct";
       renderPolicyForm();
     }
     function polPreview() {
@@ -7885,12 +7923,17 @@
       q("#pol_freeN").value = polFree.n;
       q("#pol_freeU").value = polFree.u;
       q("#pol_todayPct").value = polToday;
+      q("#pol_todayK").value = polTodayK;
+      q("#pol_todayPct").max = polTodayK === "yen" ? POL_MAX_YEN : 100;
+      const kind = (k, sel) => `<option value="${k}"${sel === k ? " selected" : ""}>${k === "yen" ? "円" : "%"}</option>`;
       const unit = (u, sel) =>
         `<option value="${u}"${sel === u ? " selected" : ""}>${u === "d" ? "日前" : "時間前"}</option>`;
       q("#pol_stages").innerHTML = polRows.map((row, i) =>
         `<div class="pol-line pol-stage"><span class="pol-in"><input type="number" min="0" max="8784" step="1" inputmode="numeric" data-n="${i}" value="${row.n}"><select data-u="${i}">${
           unit("d", row.u)
-        }${unit("h", row.u)}</select></span><span class="lb">まで</span><span class="pol-in"><input type="number" min="0" max="100" step="1" inputmode="numeric" data-p="${i}" value="${row.pct}"><span>%</span></span><button type="button" class="pol-x" data-x="${i}" aria-label="この段階を消す">×</button></div>`
+        }${unit("h", row.u)}</select></span><span class="lb">まで</span><span class="pol-in"><input type="number" min="0" max="${row.k === "yen" ? POL_MAX_YEN : 100}" step="1" inputmode="numeric" data-p="${i}" value="${row.pct}" aria-label="キャンセル料"><select data-k="${i}" aria-label="単位">${
+          kind("pct", row.k)
+        }${kind("yen", row.k)}</select></span><button type="button" class="pol-x" data-x="${i}" aria-label="この段階を消す">×</button></div>`
       ).join("");
       // 入力中は再描画しない（フォーカスが飛ぶ）ので、プレビューだけ更新する。
       q("#pol_stages").querySelectorAll("[data-n]").forEach((el) =>
@@ -7912,6 +7955,13 @@
           markPolicyTouched();
           polRows[+el.dataset.u].u = el.value;
           polPreview();
+        }
+      );
+      q("#pol_stages").querySelectorAll("[data-k]").forEach((el) =>
+        el.onchange = () => {
+          markPolicyTouched();
+          polRows[+el.dataset.k].k = el.value;
+          renderPolicyForm();
         }
       );
       q("#pol_stages").querySelectorAll("[data-x]").forEach((el) =>
@@ -7947,12 +7997,17 @@
       polToday = q("#pol_todayPct").value;
       polPreview();
     };
+    q("#pol_todayK").onchange = () => {
+      markPolicyTouched();
+      polTodayK = q("#pol_todayK").value;
+      renderPolicyForm();
+    };
     q("#pol_add").onclick = () => {
       markPolicyTouched();
       // 直近の境界の半分あたり（日単位）に置くと、そのまま使えるか少し直すだけで済む。
       const inner = polRows.length ? polRows[polRows.length - 1] : polFree;
       const innerDays = Math.max(1, Math.round(polHours(inner.n || "4", inner.u) / 24));
-      polRows.push({ n: String(Math.max(1, Math.floor(innerDays / 2))), u: "d", pct: "50" });
+      polRows.push({ n: String(Math.max(1, Math.floor(innerDays / 2))), u: "d", pct: "50", k: "pct" });
       renderPolicyForm();
     };
 
@@ -8585,6 +8640,8 @@
         const confirmedAll = head
           ? head.status === "confirmed"
           : [...document.getElementsByName("kind")].find((r) => r.checked).value === "confirmed";
+        // 定額の手数料は予約1件ぶんの額なので、分けて取ったほかの予約には写さない（人数が違えば額も違う）。
+        const fixedFee = (p) => typeof p === "object" && p.stages.some((s) => s.yen !== undefined);
         for (const x of more) {
           const own = { people: x.people, amount: x.amount, fare: x.fare || fare, ref: x.ref };
           if (x.id) {
@@ -8592,7 +8649,7 @@
             await api("PATCH", `/api/reservations/${x.id}`, {
               ...rideFields,
               ...own,
-              ...(policyChanged && sameFare(x) ? { policy } : {}),
+              ...(policyChanged && sameFare(x) && !fixedFee(policy) ? { policy } : {}),
             });
           } else {
             // 違う運賃なら規定は運賃から（サーバが当てる）。同じ運賃なら1件目と同じ規定。
@@ -8603,7 +8660,7 @@
               bookedBy,
               plan: null,
               notes: null,
-              policy: sameFare(x) ? policy : "unknown",
+              policy: sameFare(x) && !fixedFee(policy) ? policy : "unknown",
               confirmed: confirmedAll,
             });
           }

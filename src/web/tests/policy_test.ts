@@ -6,11 +6,14 @@ import {
   isAlwaysFree,
   maxLossYen,
   normalizeStages,
-  pctAt,
+  stageAt,
   stagesOf,
   type WebPolicy,
   webPolicySchema,
 } from "../policy.ts";
+
+/** The rate in force (these cases have no fixed-yen stages). */
+const pctAt = (...a: Parameters<typeof stageAt>) => stageAt(...a)?.pct ?? null;
 
 const START = "2026-08-20T19:00:00+09:00";
 const startMs = Temporal.Instant.from(START).epochMilliseconds;
@@ -218,8 +221,8 @@ Deno.test("fromCoreStages: no boundary from the text leaves the table untouched"
   assertEquals(fromCoreStages(core([[0, 0]]), 96), "none");
 });
 
-Deno.test("fromCoreStages: a fixed-yen fee cannot be expressed as % -> unknown", () => {
-  assertEquals(fromCoreStages(core([[24, 0], [0, 0]], 5000)), "unknown");
+Deno.test("fromCoreStages: a fixed-yen fee is a yen stage (owner 2026-12-07); nonsense stays unknown", () => {
+  assertEquals(fromCoreStages(core([[24, 0], [0, 0]], 5000)), { stages: [{ h: 0, yen: 5000 }] });
   assertEquals(fromCoreStages("unknown"), "unknown");
   assertEquals(fromCoreStages(undefined), "unknown");
   assertEquals(fromCoreStages(null), "unknown");
@@ -244,4 +247,44 @@ Deno.test("policy: freeDeadlineMs is null, not a throw, for a startsAt nobody ca
   }
   // An offset-less start is JST, as everywhere else in the ledger.
   assertEquals(freeDeadlineMs("free24", "2026-08-20T19:00"), eod("2026-08-19"));
+});
+
+Deno.test("policy: a fixed-yen stage (owner 2026-12-07) reads as yen, with or without an amount", () => {
+  const p: WebPolicy = { stages: [{ h: 48, yen: 1280 }, { h: 0, pct: 30 }] };
+  assertEquals(describePolicy(p), "2日前まで1,280円 → 以降30%");
+  assertEquals(maxLossYen(p, null), 1280);
+  assertEquals(maxLossYen(p, 10_000), 3000);
+  assertEquals(freeDeadlineMs(p, "2026-12-15T07:00:00+09:00"), null); // paid from the outset
+  assertEquals(webPolicySchema.safeParse({ stages: [{ h: 0, pct: 30, yen: 320 }] }).success, false);
+  assertEquals(webPolicySchema.safeParse({ stages: [{ h: 0 }] }).success, false);
+});
+
+Deno.test("policy: a parsed fixed fee becomes a yen stage; a stage with both stays unknown", () => {
+  assertEquals(
+    fromCoreStages({
+      stages: [{ until_offset_hours: 48, fee_fixed_jpy: 320 }, {
+        until_offset_hours: 0,
+        fee_percent: 30,
+      }],
+    }),
+    { stages: [{ h: 48, yen: 320 }, { h: 0, pct: 30 }] },
+  );
+  assertEquals(
+    fromCoreStages({ stages: [{ until_offset_hours: 0, fee_percent: 30, fee_fixed_jpy: 340 }] }),
+    "unknown",
+  );
+});
+
+Deno.test("fromCoreStages: a fixed fee keeps its stage against the implied free window, and an absurd one is unknown", () => {
+  const parsed = {
+    stages: [{ until_offset_hours: 48, fee_fixed_jpy: 1280 }, {
+      until_offset_hours: 0,
+      fee_percent: 30,
+    }],
+  };
+  assertEquals(fromCoreStages(parsed, 24), { stages: [{ h: 48, yen: 1280 }, { h: 0, pct: 30 }] });
+  assertEquals(
+    fromCoreStages({ stages: [{ until_offset_hours: 0, fee_fixed_jpy: 1_200_000 }] }),
+    "unknown",
+  );
 });

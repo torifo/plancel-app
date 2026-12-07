@@ -61,7 +61,7 @@ Deno.test("view: a reservation carries its deadline and policy in words, not int
   assertEquals(v.startsAt, "2026-12-20T19:00:00+09:00");
   // staged: free until the end of the day 7 days before (12/13), then 30%.
   assertEquals(v.freeUntil, "2026-12-13T23:59:59+09:00");
-  assertEquals(v.nextCharge, { from: "2026-12-14T00:00:00+09:00", pct: 30 });
+  assertEquals(v.nextCharge, { from: "2026-12-14T00:00:00+09:00", pct: 30, yen: null });
   assertEquals(v.policyText, "7日前まで無料 → 3日前まで30% → 前日まで50% → 当日100%");
   assertEquals(v.finished, false);
   assertEquals("updated_by" in v, false);
@@ -201,7 +201,7 @@ Deno.test("view: the fee schedule gives dates, so a gap in the wording cannot mi
   ]);
   // When the fee STARTS — the instant after the free deadline, not the deadline.
   assertEquals(v.freeUntil, "2026-12-10T23:59:59+09:00");
-  assertEquals(v.nextCharge, { from: "2026-12-11T00:00:00+09:00", pct: 100 });
+  assertEquals(v.nextCharge, { from: "2026-12-11T00:00:00+09:00", pct: 100, yen: null });
   assertEquals(presentReservation(row({ policy: "unknown" }), NOW).feeSchedule, null);
 });
 

@@ -852,7 +852,7 @@ const CORE_POLICY = {
       { until_offset_hours: 0, fee_percent: 100, fee_fixed_jpy: null },
     ],
   },
-  /** A fixed-yen fee has no % expression -> the honest answer is "unknown". */
+  /** 「3日前まで無料、当日5,000円」: the fixed fee is kept as a yen stage (owner 2026-12-07). */
   fixedFee: {
     stages: [
       { until_offset_hours: 72, fee_percent: 0, fee_fixed_jpy: 0 },
@@ -951,15 +951,13 @@ Deno.test("webhook: nonstandard parsed policy -> stored as its own stage table",
 
 // A policy with no % expression at all still becomes "unknown" — reported, so
 // the owner completes it in the web UI rather than being told a wrong number.
-Deno.test("webhook: fixed-yen fee / absent parsed policy -> unknown, and says so", async () => {
+Deno.test("webhook: a fixed-yen fee is kept in yen; an absent parsed policy -> unknown, and says so", async () => {
   await withKv(async (kv) => {
-    for (
-      const [label, policy] of [["fixed", CORE_POLICY.fixedFee], ["absent", undefined]] as const
-    ) {
-      const { r, text } = await registerParsed(kv, label, policy);
-      assertEquals(r?.policy, "unknown", label);
-      assertStringIncludes(text, "キャンセル規定が不明です");
-    }
+    const fixed = await registerParsed(kv, "fixed", CORE_POLICY.fixedFee);
+    assertEquals(fixed.r?.policy, { stages: [{ h: 72, pct: 0 }, { h: 0, yen: 5000 }] });
+    const absent = await registerParsed(kv, "absent", undefined);
+    assertEquals(absent.r?.policy, "unknown");
+    assertStringIncludes(absent.text, "キャンセル規定が不明です");
   });
 });
 

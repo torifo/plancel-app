@@ -31,13 +31,31 @@ const MAX_HOURS = 24 * 366;
 /** Stage cap: real policies use 2〜4 stages; 8 is also the form's row limit. */
 export const MAX_STAGES = 8;
 
+/** A fixed fee above this is a data error, not a 払い戻し手数料. */
+export const MAX_YEN = 1_000_000;
+
 export const webPolicyStageSchema = z.object({
   /** Whole hours before the reservation start (0 = at the start). */
   h: z.number().int().min(0).max(MAX_HOURS),
   /** Fee % charged for cancelling from this boundary inward. */
-  pct: z.number().min(0).max(100),
+  pct: z.number().min(0).max(100).optional(),
+  /** Or a fixed fee in yen for the whole reservation (払い戻し手数料, owner 2026-12-07). */
+  yen: z.number().int().min(0).max(MAX_YEN).optional(),
+}).refine((s) => (s.pct === undefined) !== (s.yen === undefined), {
+  message: "a stage charges pct or yen, exactly one of the two",
 });
 export type WebPolicyStage = z.infer<typeof webPolicyStageSchema>;
+
+/** Free from this boundary inward: 0% or ¥0. */
+export const isFreeStage = (s: WebPolicyStage): boolean => (s.yen ?? s.pct) === 0;
+/** A stage's fee in yen: a fixed fee as is, a rate of `amount` (null when the amount is unknown). */
+export function stageYen(s: WebPolicyStage, amount: number | null): number | null {
+  if (s.yen !== undefined) return s.yen;
+  return amount === null ? null : Math.round(amount * (s.pct ?? 0) / 100);
+}
+const sameFee = (a: WebPolicyStage, b: WebPolicyStage) => a.pct === b.pct && a.yen === b.yen;
+const copyStage = (s: WebPolicyStage, h = s.h): WebPolicyStage =>
+  s.yen !== undefined ? { h, yen: s.yen } : { h, pct: s.pct ?? 0 };
 
 /** The preset names — pre-2026-07-27 records hold one of these as a string. */
 export const webPolicyPresetSchema = z.enum(["unknown", "none", "free24", "staged"]);
@@ -84,14 +102,20 @@ export function normalizeStages(stages: readonly WebPolicyStage[]): WebPolicySta
   for (const s of [...stages].sort((a, b) => b.h - a.h)) {
     // Map.set keeps the first insertion position and replaces the value, so
     // the order stays descending while the later duplicate wins.
-    byBoundary.set(s.h, { h: s.h, pct: s.pct });
+    byBoundary.set(s.h, copyStage(s));
   }
   const ordered = [...byBoundary.values()];
-  return ordered.filter((s, i) => ordered[i + 1]?.pct !== s.pct);
+  return ordered.filter((s, i) => {
+    const next = ordered[i + 1];
+    return next === undefined || !sameFee(next, s);
+  });
 }
 
 const sameStages = (a: readonly WebPolicyStage[], b: readonly WebPolicyStage[]) =>
-  a.length === b.length && a.every((s, i) => s.h === b[i]?.h && s.pct === b[i]?.pct);
+  a.length === b.length && a.every((s, i) => {
+    const t = b[i];
+    return t !== undefined && s.h === t.h && sameFee(s, t);
+  });
 
 /** Preset name whose table equals `stages`, else null. */
 function presetNameOf(stages: readonly WebPolicyStage[]): WebPolicyPreset | null {
@@ -123,7 +147,7 @@ export function stagesOf(policy: WebPolicy): WebPolicyStage[] | null {
 /** No paid stage at all: cancelling stays free right up to the start. */
 export function isAlwaysFree(policy: WebPolicy): boolean {
   const stages = stagesOf(policy);
-  return stages !== null && stages.every((s) => s.pct === 0);
+  return stages !== null && stages.every(isFreeStage);
 }
 
 /** JST is a fixed +09:00 (no DST), so day arithmetic is a plain shift. */
@@ -174,20 +198,19 @@ export function boundaryMs(startsAtMs: number, h: number): number {
 export function freeDeadlineMs(policy: WebPolicy, startsAt: string): number | null {
   const stages = stagesOf(policy);
   if (stages === null) return null; // unknown
-  if (!stages.some((s) => s.pct > 0)) return null; // free throughout
-  const lastFree = [...stages].reverse().find((s) => s.pct === 0);
+  if (stages.every(isFreeStage)) return null; // free throughout
+  const lastFree = [...stages].reverse().find(isFreeStage);
   if (lastFree === undefined) return null; // paid from the outset
   const start = toInstantOrNull(startsAt);
   if (start === null) return null; // unreadable start
   return boundaryMs(start.epochMilliseconds, lastFree.h);
 }
 
-/** Worst-case cancellation fee (放置損失): amount × the highest stage %. */
+/** Worst-case cancellation fee (放置損失): the highest stage fee; a fixed fee counts without an amount. */
 export function maxLossYen(policy: WebPolicy, amount: number | null): number {
-  if (amount === null || amount === 0) return 0;
   const stages = stagesOf(policy);
   if (stages === null) return 0; // unknown
-  return Math.round(amount * Math.max(...stages.map((s) => s.pct)) / 100);
+  return Math.max(0, ...stages.map((s) => stageYen(s, amount) ?? 0));
 }
 
 /**
@@ -198,13 +221,24 @@ export function maxLossYen(policy: WebPolicy, amount: number | null): number {
  * deadline uses. Taking hours-before-start literally would raise the fee at the
  * check-in time of day, hours before the deadline it is paired with.
  */
-export function pctAt(policy: WebPolicy, startsAtMs: number, atMs: number): number | null {
+export function stageAt(
+  policy: WebPolicy,
+  startsAtMs: number,
+  atMs: number,
+): WebPolicyStage | null {
   const stages = stagesOf(policy);
   if (stages === null) return null;
   // Stages descend, so the first boundary still ahead is the one in effect.
   // Past the innermost boundary (the start) the innermost rate stands.
   const reached = stages.filter((s) => atMs <= boundaryMs(startsAtMs, s.h));
-  return (reached[0] ?? stages.at(-1))?.pct ?? 0;
+  return reached[0] ?? stages.at(-1) ?? null;
+}
+
+/** 「30%」 or 「1,000円」 — a stage's fee as written in a policy table. */
+export function feeLabel(s: WebPolicyStage): string {
+  return s.yen !== undefined
+    ? `${String(s.yen).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}円`
+    : `${s.pct ?? 0}%`;
 }
 
 /** 「5日前」「前日」「当日」「36時間前」 — a boundary as users say it. */
@@ -242,14 +276,14 @@ export function describePolicy(policy: WebPolicy): string {
   if (stages === null) return "不明";
   if (isAlwaysFree(policy)) return "いつでも無料";
   const parts: string[] = [];
-  const lastFree = [...stages].reverse().find((s) => s.pct === 0);
+  const lastFree = [...stages].reverse().find(isFreeStage);
   if (lastFree !== undefined) parts.push(`${boundaryLabel(lastFree.h)}まで無料`);
   stages.forEach((s, i) => {
-    if (s.pct === 0) return;
+    if (isFreeStage(s)) return;
     parts.push(
       s.h === 0
-        ? `${lastStageLabel(stages[i - 1])}${s.pct}%`
-        : `${boundaryLabel(s.h)}まで${s.pct}%`,
+        ? `${lastStageLabel(stages[i - 1])}${feeLabel(s)}`
+        : `${boundaryLabel(s.h)}まで${feeLabel(s)}`,
     );
   });
   return parts.join(" → ");
@@ -283,7 +317,7 @@ interface CoreStageLike {
  */
 function withFreeWindowFrom(stages: WebPolicyStage[], freeAt: number): WebPolicyStage[] {
   if (freeAt > MAX_HOURS) return stages;
-  const paid = stages.filter((s) => s.pct > 0 && s.h < freeAt);
+  const paid = stages.filter((s) => !isFreeStage(s) && s.h < freeAt);
   if (paid.length === 0) return stages; // nothing left to charge for — leave it alone
   return normalizeStages([{ h: freeAt, pct: 0 }, ...paid]);
 }
@@ -300,8 +334,8 @@ function withFreeWindowFrom(stages: WebPolicyStage[], freeAt: number): WebPolicy
  * `withFreeWindowFrom`.
  *
  * "unknown" is returned only when the policy cannot be expressed in this model:
- * no policy / no stages, a stage carrying a fixed-yen fee (dropping the ¥ fee
- * would make the loss math lie), an out-of-range boundary, or more stages than
+ * no policy / no stages, a stage carrying both a rate and a fixed fee (a stage
+ * holds one of the two), an out-of-range boundary, or more stages than
  * the table allows. Callers report that so the user completes it in the web UI.
  *
  * The parameter is `unknown` because /api/parse maps merged, unvalidated LLM
@@ -314,21 +348,29 @@ export function fromCoreStages(policy: unknown, freeAt?: number | null): WebPoli
   const stages: WebPolicyStage[] = [];
   for (const entry of raw as CoreStageLike[]) {
     if (entry === null || typeof entry !== "object") return "unknown";
-    if ((entry.fee_fixed_jpy ?? 0) !== 0) return "unknown"; // a ¥ fee has no % form
+    const fixed = entry.fee_fixed_jpy ?? 0;
     const h = Math.max(0, Math.round(entry.until_offset_hours ?? 0));
     const pct = entry.fee_percent ?? 0;
-    if (!Number.isFinite(h) || h > MAX_HOURS || !Number.isFinite(pct)) return "unknown";
-    stages.push({ h, pct: Math.min(100, Math.max(0, pct)) });
+    if (!Number.isFinite(h) || h > MAX_HOURS || !Number.isFinite(pct) || !Number.isFinite(fixed)) {
+      return "unknown";
+    }
+    if (fixed !== 0 && pct !== 0) return "unknown"; // 「30%・最低340円」: a stage holds one of the two
+    if (fixed < 0 || fixed > MAX_YEN) return "unknown"; // not a fee this model can hold; never understate it
+    stages.push(
+      fixed !== 0 ? { h, yen: Math.round(fixed) } : { h, pct: Math.min(100, Math.max(0, pct)) },
+    );
   }
   const innermost = normalizeStages(stages).at(-1);
   if (innermost === undefined) return "unknown";
   // The innermost stage's rate already applies down to the start (see `pctAt`),
   // so stating it at h=0 restates this policy — it invents no 100% stage. The
   // second pass then drops the now-redundant boundary.
-  const restated = normalizeStages([...stages, { h: 0, pct: innermost.pct }]);
-  const normalized = freeAt === undefined || freeAt === null
-    ? restated
-    : withFreeWindowFrom(restated, freeAt);
+  const restated = normalizeStages([...stages, copyStage(innermost, 0)]);
+  // The free window read from 「N日前から◯%」 assumes nothing is charged before; a fixed fee says otherwise.
+  const normalized =
+    freeAt === undefined || freeAt === null || restated.some((s) => s.yen !== undefined)
+      ? restated
+      : withFreeWindowFrom(restated, freeAt);
   if (normalized.length > MAX_STAGES) return "unknown";
   return presetNameOf(normalized) ?? { stages: normalized };
 }

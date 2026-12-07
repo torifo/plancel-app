@@ -6,7 +6,7 @@
  * Why this file exists: the whole cancellation-fee model is implemented twice —
  * once here in TypeScript and once as plain JS inside the single-file web app
  * (`PRESET_STAGES` / `normalizeStages` / `stagesOfPolicy` / `freeDeadline` /
- * `maxLoss` / `pctNow` / `describePolicy`). Nothing linked the two, and the pair
+ * `maxLoss` / `stageNow` / `describePolicy`). Nothing linked the two, and the pair
  * had already drifted in production: the 2026-07-25 off-by-one-stage fix to the
  * free deadline had to be applied twice, by hand, on both sides.
  *
@@ -34,8 +34,8 @@ import {
   freeDeadlineMs,
   MAX_STAGES,
   maxLossYen,
-  pctAt,
   PRESET_STAGES,
+  stageAt,
   stagesOf,
   webCustomPolicySchema,
   type WebPolicy,
@@ -54,7 +54,7 @@ const HOUR_MS = 3_600_000;
 const DRIFT = "キャンセル規定モデルの二重実装がズレています: src/web/policy.ts（サーバ・正）と " +
   "web/index.html のクライアント写し。片方だけ直した変更が原因です。" +
   "サーバ側を正として web/index.html の写しを合わせてください" +
-  "（写しの範囲は index.html の `const PRESET_STAGES` 〜 `describePolicy` と `pctNow`）。";
+  "（写しの範囲は index.html の `const PRESET_STAGES` 〜 `describePolicy` と `stageNow`）。";
 
 /** The `{ … }` body that starts at the first `{` at or after `from`. */
 function braceBlock(html: string, anchor: string): string {
@@ -73,14 +73,17 @@ function braceBlock(html: string, anchor: string): string {
 }
 
 interface Mirror {
-  PRESET_STAGES: Record<string, { h: number; pct: number }[]>;
+  PRESET_STAGES: Record<string, { h: number; pct?: number; yen?: number }[]>;
   POL_MAX_STAGES: number;
   POL_MAX_HOURS: number;
-  stagesOfPolicy(policy: unknown): { h: number; pct: number }[] | null;
+  stagesOfPolicy(policy: unknown): { h: number; pct?: number; yen?: number }[] | null;
   freeDeadline(r: { policy: unknown; startsAt: string }): number | null;
   maxLoss(r: { policy: unknown; amount: number | null }): number;
   describePolicy(policy: unknown): string;
-  pctNow(r: { policy: unknown; startsAt: string }, now: number): number | null;
+  stageNow(
+    r: { policy: unknown; startsAt: string },
+    now: number,
+  ): { h: number; pct?: number; yen?: number } | null;
   finishedAt(r: { startsAt: string; endsAt: string | null }): number;
   isFinished(r: { startsAt: string; endsAt: string | null }, now: number): boolean;
 }
@@ -99,18 +102,18 @@ async function loadMirror(): Promise<Mirror> {
     modelStart,
     html.indexOf(describeBlock) + describeBlock.length,
   );
-  // `pctNow` lives further down (with the timeline helpers) but mirrors `pctAt`.
-  const pctNow = braceBlock(html, "function pctNow(r, now) {");
+  // `stageNow` lives further down (with the timeline helpers) but mirrors `stageAt`.
+  const stageNow = braceBlock(html, "function stageNow(r, now) {");
   const maxHours = /const POL_MAX_HOURS = ([^;]+);/.exec(html)?.[1];
   if (maxHours === undefined) {
     throw new Error(`${DRIFT}\nweb/index.html に \`const POL_MAX_HOURS\` が見つかりません。`);
   }
   const factory = new Function(`
     ${model}
-    ${pctNow}
+    ${stageNow}
     return {
       PRESET_STAGES, POL_MAX_STAGES, POL_MAX_HOURS: ${maxHours},
-      stagesOfPolicy, freeDeadline, maxLoss, describePolicy, pctNow,
+      stagesOfPolicy, freeDeadline, maxLoss, describePolicy, stageNow,
       finishedAt, isFinished,
     };
   `);
@@ -141,6 +144,12 @@ const MESSY: WebPolicy = {
 };
 /** Not a whole number of days, so `boundaryLabel` must say 「36時間前」. */
 const ODD_HOURS: WebPolicy = { stages: [{ h: 36, pct: 0 }, { h: 0, pct: 100 }] };
+/** 「2日前まで1,280円、前日から30%」 — a fixed fee, then a rate (owner 2026-12-07). */
+const YEN_THEN_PCT: WebPolicy = { stages: [{ h: 48, yen: 1280 }, { h: 0, pct: 30 }] };
+/** Free, then a fixed fee only, the same fee twice (collapses), then a fixed fee on the day. */
+const YEN_ONLY: WebPolicy = {
+  stages: [{ h: 120, pct: 0 }, { h: 72, yen: 320 }, { h: 24, yen: 320 }, { h: 0, yen: 2000 }],
+};
 
 const POLICIES: WebPolicy[] = [
   "unknown",
@@ -153,6 +162,9 @@ const POLICIES: WebPolicy[] = [
   FIVE_BAND,
   MESSY,
   ODD_HOURS,
+  YEN_THEN_PCT,
+  YEN_ONLY,
+  { stages: [{ h: 0, yen: 0 }] },
   { stages: [{ h: 0, pct: 0 }] },
   { stages: [{ h: 0, pct: 100 }] },
 ];
@@ -296,14 +308,12 @@ Deno.test("規定モデルの写し: 段階表・期限・最大キャンセル�
       );
     }
 
-    // `pctAt` has no production caller — only this comparison and policy_test.ts.
-    // The rate users actually see is the client's `pctNow`, so the server copy is
-    // meaningful only as the reference it is checked against here.
+    // The stage users see is the client's `stageNow`; the server's `stageAt` feeds the MCP's feeNow.
     for (const hoursLeft of HOURS_LEFT) {
       assertEquals(
-        client.pctNow({ policy, startsAt: STARTS_AT }, START_MS - hoursLeft * HOUR_MS),
-        pctAt(policy, START_MS, START_MS - hoursLeft * HOUR_MS),
-        `${DRIFT}\nいまの料率（pctNow / pctAt）が違います (${label}, 残り${hoursLeft}h)。`,
+        client.stageNow({ policy, startsAt: STARTS_AT }, START_MS - hoursLeft * HOUR_MS),
+        stageAt(policy, START_MS, START_MS - hoursLeft * HOUR_MS),
+        `${DRIFT}\nいまの段階（stageNow / stageAt）が違います (${label}, 残り${hoursLeft}h)。`,
       );
     }
   }

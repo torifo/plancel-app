@@ -414,8 +414,9 @@ const DEADLINE_WINDOW_DAYS = 7;
 
 /** What is on the table once the free window closes. */
 function stakeNote(r: WebReservation): string {
-  if (r.amount === null) return "金額未登録";
-  return `過ぎると最大${yen(maxLossYen(r.policy, r.amount))}`;
+  const max = maxLossYen(r.policy, r.amount);
+  if (r.amount === null && max === 0) return "金額未登録"; // a fixed fee needs no price
+  return `過ぎると最大${yen(max)}`;
 }
 
 /** Upcoming free-cancel deadlines, soonest first (already past ones dropped). */
@@ -706,9 +707,8 @@ export async function applyPolicyChoice(
   deps.onMutate?.(owner, id);
 
   // 金額未登録なら最大キャンセル料は ¥0 としか出せないので、黙っておく。
-  const loss = r.amount === null
-    ? ""
-    : ` / 最大キャンセル料 ${yen(maxLossYen(r.policy, r.amount))}`;
+  const max = maxLossYen(r.policy, r.amount);
+  const loss = r.amount === null && max === 0 ? "" : ` / 最大キャンセル料 ${yen(max)}`;
   // 料率の全文は、ラベルが言っていない段（3日前まで30% など）を確かめるために出す。
   const detail = describePolicy(r.policy);
   const deadline = deadlineLine(r, deps.nowMs());
