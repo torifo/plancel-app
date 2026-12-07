@@ -4218,6 +4218,7 @@
           <label for="f_plan">候補グループ名（任意）</label>
           <input id="f_plan" list="planList" placeholder="例: 8月の宿">
           <datalist id="planList"></datalist>
+          <div class="hint" id="planClash" role="status" style="margin:4px 0 0;display:none"></div>
           <div class="hint" style="margin:4px 0 0">どれか1つに決める候補に、同じ名前を付けます。1つ確定すると残りは要キャンセルになります。宿の「夕朝食付きプラン」のような宿泊プランは、ここではなく「運賃・料金プラン」へ。</div>
           <label for="f_trip">旅行名（任意）</label>
           <input id="f_trip" list="tripList" maxlength="60" placeholder="例: 12月の別府旅行">
@@ -6169,8 +6170,8 @@
         // 下に何が残っているかは場合によって違う。終わった予約が無いのに
         // 「終わった予約は下にあります」と書くと、無いものを案内してしまう。
         const below = finished.length
-          ? (cancelled.length ? "終わった予約とキャンセル済み" : "終わった予約")
-          : (cancelled.length ? "キャンセル済み" : "削除された共有の予約");
+          ? (cancelled.length ? "終わった予約とキャンセル済み・見送り" : "終わった予約")
+          : (cancelled.length ? "キャンセル済み・見送り" : "削除された共有の予約");
         list.innerHTML =
           `<div class="empty"><h3>これからの予約はありません</h3><p class="hint" style="margin-bottom:0">${below}は下の履歴に残っています。新しい予約は右下の「＋」から登録できます。</p></div>`;
       }
@@ -6186,8 +6187,8 @@
           // メンバーに「復元できます」と言っても、その行にボタンは無い。
           const hint = cancelled.some((r) => !r.shared)
             ? "ここに残っている間は「復元」や日付を変えての取り直しができます。不要なら「完全に削除」で消し去れます。"
-            : "共有された予約はオーナーがキャンセルしました。自分の台帳から外すなら「共有から抜ける」を押してください。";
-          sections.push(`<h3>キャンセル済み（${cancelled.length}件）</h3>
+            : "共有された予約はオーナーがキャンセルか見送りにしました。自分の台帳から外すなら「共有から抜ける」を押してください。";
+          sections.push(`<h3>キャンセル済み・見送り（${cancelled.length}件）</h3>
           <p class="hint">${hint}</p>
           ${cancelled.map(cancelledRowHtml).join("")}`);
         }
@@ -6286,7 +6287,7 @@
             options: [{
               value: "go",
               label: unbooked(r) ? "見送りにする" : "要キャンセルにする",
-              desc: unbooked(r) ? "履歴の「キャンセル済み」から戻せます" : "宿やお店に連絡するまで「今日やること」に並びます",
+              desc: unbooked(r) ? "履歴の「キャンセル済み・見送り」から戻せます" : "宿やお店に連絡するまで「今日やること」に並びます",
               note: true,
             }],
             noteHint: "記録に残り、共有している家族にも見えます。",
@@ -7488,7 +7489,7 @@
           label: "いらなくなった",
           desc: spec.shared
             ? `${spec.shared.ownerDisplayName}さんにキャンセルを提案します（理由も届きます）`
-            : "見送りにします。まだ予約していないので連絡は要りません。履歴の「キャンセル済み」から戻せます",
+            : "見送りにします。まだ予約していないので連絡は要りません。履歴の「キャンセル済み・見送り」から戻せます",
           note: true,
           go: spec.shared ? "キャンセルを提案する" : "いらなくなったにする",
         });
@@ -8253,6 +8254,7 @@
       q("#bkMore").innerHTML = "";
       siblings.forEach((x) => addBookingRow(x));
       syncBookingRows();
+      syncPlanClash();
       formPolicyAtOpen = JSON.stringify(readPolicy());
       policyOnly = !!(isEdit && opts && opts.policyOnly);
       q("#addOverlay").classList.toggle("pol-only", policyOnly);
@@ -8268,6 +8270,23 @@
       if (opts && opts.focus === "policy") requestAnimationFrame(() => q("#polModes").scrollIntoView({ block: "center" }));
     }
     q("#bkAdd").onclick = () => addBookingRow(null).querySelector(".bk-people").focus();
+    // 別の旅行の生きている予約が同じ候補グループ名なら知らせる（止めない）。確定の連動は台帳ごとなので自分の予約だけ見る。
+    function syncPlanClash() {
+      const plan = q("#f_plan").value.trim(), trip = q("#f_trip").value.trim(), now = Date.now();
+      const editingShared = !!(editingId && data.find((x) => x.id === editingId && x.shared));
+      const other = plan && trip && !editingShared
+        ? data.find((x) =>
+          !x.shared && x.id !== editingId && x.plan === plan && x.trip && x.trip !== trip &&
+          (x.status === "candidate" || x.status === "confirmed") && !isFinished(x, now)
+        )
+        : null;
+      q("#planClash").textContent = other
+        ? `この名前は「${other.trip}」でも使っています。1つを確定すると、そちらも要キャンセルか見送りになります。`
+        : "";
+      q("#planClash").style.display = other ? "" : "none";
+    }
+    q("#f_plan").addEventListener("input", syncPlanClash);
+    q("#f_trip").addEventListener("input", syncPlanClash);
     // メモの字数（サーバの上限 NOTES_MAX＝200 と同じ。src/web/notes.ts）。前から長いメモは
     // そのまま残すが、直すときは200字に収める。
     const NOTES_MAX = 200;
@@ -8830,6 +8849,7 @@
     function unescapeIcs(s) {
       return s.replace(/\\n/gi, " ").replace(/\\,/g, ",").replace(/\\;/g, ";").replace(/\\\\/g, "\\");
     }
+    const bareDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
     function icsDateToIso(v) {
       let m = v.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$/);
       if (m) {
@@ -8839,7 +8859,7 @@
           : new Date(y, mo, d, h, mi, s).toISOString();
       }
       m = v.match(/^(\d{4})(\d{2})(\d{2})$/);
-      if (m) return new Date(+m[1], +m[2] - 1, +m[3], 0, 0, 0).toISOString();
+      if (m) return `${m[1]}-${m[2]}-${m[3]}`;
       return null;
     }
     function parseIcs(text) {
@@ -8871,7 +8891,10 @@
       if (!f) return;
       const text = await f.text();
       const now = Date.now();
-      icsEvents = parseIcs(text).filter((ev) => new Date(ev.startsAt).getTime() > now)
+      const today = ymdOf(new Date());
+      icsEvents = parseIcs(text).filter((ev) =>
+        bareDay(ev.startsAt) ? ev.startsAt >= today : new Date(ev.startsAt).getTime() > now
+      )
         .sort((a, b) => a.startsAt.localeCompare(b.startsAt)).slice(0, 100);
       if (icsEvents.length === 0) {
         alert("今後の予定が見つかりませんでした（過去の予定は対象外です）。");
@@ -8879,10 +8902,10 @@
       }
       closeAll(); // the how-to modal may still be open behind the picker
       q("#icsList").innerHTML = icsEvents.map((ev, i) => {
-        const d = new Date(ev.startsAt);
-        const when = `${fmtDate(d.getTime())} ${String(d.getHours()).padStart(2, "0")}:${
-          String(d.getMinutes()).padStart(2, "0")
-        }`;
+        const d = new Date(bareDay(ev.startsAt) ? ev.startsAt + "T00:00" : ev.startsAt);
+        const when = bareDay(ev.startsAt)
+          ? `${fmtDate(d.getTime())} 時刻未定`
+          : `${fmtDate(d.getTime())} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
         return `<label class="ics-item"><input type="checkbox" data-ics="${i}" checked><span><b>${
           esc(ev.summary)
         }</b><br><span class="when">${when}${
