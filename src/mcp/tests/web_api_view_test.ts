@@ -532,7 +532,12 @@ Deno.test("view: the order of preference and an open proposal go out with the ro
     at: "2026-11-13T10:00:00+09:00",
     note: null,
   });
-  assertEquals(owner.needsCheck.includes("@toriforiumu さんからキャンセルの提案がある"), true);
+  assertEquals(
+    owner.needsCheck.includes(
+      "@toriforiumu さんからキャンセルの提案がある（answer_suggestion で受けるか断る）",
+    ),
+    true,
+  );
   const plain = presentReservation(row(), NOW);
   assertEquals([plain.rank, plain.suggestion], [null, null]);
 });
@@ -727,4 +732,6 @@ Deno.test("web-api view: a policy's source is shown, and a name marked 未確認
 
 Deno.test("web-api view: refused edits explain that an editing member may change the policy", () => {
   assertStringIncludes(API_ERROR_HINTS.forbidden!, "編集できる");
+  // A view-only member can still fix the policy; the hint must not send them to a proposal for that.
+  assertStringIncludes(API_ERROR_HINTS.forbidden!, "見るだけの共有で直せるのはキャンセル規定");
 });

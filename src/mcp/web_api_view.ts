@@ -270,7 +270,7 @@ function needsCheck(r: ApiReservation, booked: boolean, nowMs: number): string[]
     out.push(
       r.shared
         ? `${what}を持ち主に提案中（${r.suggestion.byName}）`
-        : `${r.suggestion.byName} さんから${what}の提案がある`,
+        : `${r.suggestion.byName} さんから${what}の提案がある（answer_suggestion で受けるか断る）`,
     );
   }
   return out;
@@ -802,7 +802,9 @@ export const API_ERROR_HINTS: Record<string, string> = {
   cannot_share_with_self: "自分自身には共有できません。",
   forbidden:
     "この操作は予約の持ち主だけができます。編集できる共有なら、日時・金額・キャンセル規定などは直せます" +
-    "（確定・キャンセル・削除・招待は持ち主だけ）。見るだけの共有なら suggest_to_owner で頼んでください。",
+    "（確定・キャンセル・削除・招待は持ち主だけ）。見るだけの共有で直せるのはキャンセル規定" +
+    "（policy・policyFrom・policyChecked だけを渡す）で、それ以外は持ち主に頼んでください" +
+    "（キャンセルや確定なら suggest_to_owner で提案できます）。",
   invalid: "入力の形式が違います。issues の path と message を見て直してください。",
   "invalid facility name": "施設名が空か長すぎます（100文字まで）。",
   "rate limited": "続けて呼びすぎました。少し待ってからもう一度。",

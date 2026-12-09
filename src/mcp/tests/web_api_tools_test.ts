@@ -47,6 +47,7 @@ Deno.test("web-api MCP tools call the reservation API with the personal token", 
     const tools = await client.listTools();
     const names = tools.tools.map((t: { name: string }) => t.name).sort();
     assertEquals(names, [
+      "answer_suggestion",
       "cancel_reservation",
       "choose_reservation",
       "confirm_reservation",
@@ -698,6 +699,31 @@ Deno.test("web-api MCP: suggest_to_owner proposes to the owner, or withdraws", a
     assertStringIncludes(d, "持ち主");
     const u = tools.find((t: { name: string }) => t.name === "update_reservation")!;
     assertStringIncludes(JSON.stringify(u.inputSchema), "希望順");
+    // A plan name is matched across trips, so the model is told to keep each trip's names apart.
+    assertStringIncludes(JSON.stringify(u.inputSchema), "別の旅行");
+    const leave = tools.find((t: { name: string }) => t.name === "unshare_reservation")!;
+    assertStringIncludes(leave.description!, '"me"');
+  });
+});
+
+Deno.test("web-api MCP: answer_suggestion accepts or declines a family member's proposal", async () => {
+  const { calls, fetchFn } = scriptedApi(() => ({ status: 200, json: { ok: true } }));
+  await withClient(fetchFn, async (client) => {
+    await client.callTool({ name: "answer_suggestion", arguments: { id: "R7", answer: "accept" } });
+    await client.callTool({
+      name: "answer_suggestion",
+      arguments: { id: "R7", answer: "decline" },
+    });
+    assertEquals(calls.map((c) => [c.method, c.url, c.body]), [
+      ["POST", "https://plancel.test/api/reservations/R7/suggest/accept", undefined],
+      ["DELETE", "https://plancel.test/api/reservations/R7/suggest", undefined],
+    ]);
+    const bad = await client.callTool({
+      name: "answer_suggestion",
+      arguments: { id: "R7", answer: "maybe" },
+    });
+    assertEquals(bad.isError, true);
+    assertEquals(calls.length, 2);
   });
 });
 

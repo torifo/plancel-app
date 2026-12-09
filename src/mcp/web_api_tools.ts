@@ -213,7 +213,9 @@ const createInput = z.object({
     "プラン名（画面では「候補グループ」と呼ぶ）。同じ予定の候補（どちらにするか迷っている店・宿）を束ねる名前で、" +
       "同じプラン名の中で確定できるのは1件、1件確定すると残りは要キャンセルになる。宿の「夕朝食付きプラン」のような" +
       "宿泊プランのことではない（それは fare に書く。plan に入れると別々の宿が束ねられ、片方の確定でもう片方が" +
-      "要キャンセルになる）。候補が1つだけの予約は省略してよい。全部使う予約をまとめたいときは plan でなく trip を使う",
+      "要キャンセルになる）。候補が1つだけの予約は省略してよい。全部使う予約をまとめたいときは plan でなく trip を使う。" +
+      "旅行（trip）が違っても同じプラン名は同じ組になり、片方の確定で別の旅行の候補まで要キャンセルになるので、" +
+      "別の旅行にはその旅行だけの名前を付ける（例「12月別府 羽田の駐車場」）",
   ),
   trip: z.string().max(60).nullable().default(null).describe(TRIP_DESC),
   booked: z.boolean().default(true).describe(BOOKED_DESC),
@@ -269,7 +271,8 @@ const patchInput = z.object({
   endsAt: readableInstantSchema.nullable().optional().describe(ENDS_AT_DESC + "。null で消す"),
   opensAt: readableInstantSchema.nullable().optional().describe(OPENS_AT_DESC + "。null で消す"),
   plan: z.string().nullable().optional().describe(
-    "プラン名（画面では「候補グループ」。宿泊プランではない。null で外す）",
+    "プラン名（画面では「候補グループ」。宿泊プランではない。別の旅行と同じ名前にすると、片方の確定で" +
+      "もう一方の旅行の候補も要キャンセルになる。null で外す）",
   ),
   trip: z.string().max(60).nullable().optional().describe(TRIP_DESC + "。null で外す"),
   booked: z.boolean().optional().describe(BOOKED_DESC),
@@ -786,7 +789,9 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
   server.registerTool(
     "unshare_reservation",
     {
-      description: "共有相手を予約から外す（相手の台帳から予約が消える。予約自体は残る）",
+      description:
+        "共有相手を予約から外す（相手の台帳から予約が消える。予約自体は残る。外せるのは持ち主だけ）。" +
+        'userId に "me" を入れると、共有された予約から自分が抜ける',
       inputSchema: memberInput.passthrough(),
     }, // deno-lint-ignore no-explicit-any
     (args: any) => {
@@ -938,7 +943,8 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
       description:
         "共有されている（他の人が持ち主の）予約に、キャンセルか確定を提案する。確定・キャンセルは持ち主だけができるので、" +
         "提案は持ち主の台帳に印として残り、持ち主に LINE（未連携ならメール）で届く。予約そのものは変わらない。" +
-        "自分の予約には使わない（そのまま confirm_reservation / cancel_reservation などで変えられる）。" +
+        "自分の予約には使わない（そのまま confirm_reservation / cancel_reservation などで変えられる。" +
+        "家族から届いた提案に答えるのは answer_suggestion）。" +
         "どちらを提案するかはユーザーが決めることなので、聞かずに呼ばない",
       inputSchema: suggestInput.passthrough(),
     }, // deno-lint-ignore no-explicit-any
@@ -952,6 +958,32 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
           action: parsed.data.action,
           note: parsed.data.note ?? null,
         });
+    },
+  );
+  const answerInput = z.object({
+    id: z.string().min(1).describe(
+      "提案が届いている自分の予約のID（一覧の suggestion が付いているもの）",
+    ),
+    answer: z.enum(["accept", "decline"]).describe(
+      '"accept"＝提案どおりに確定かキャンセルにする、"decline"＝提案を断る（予約は変わらない）',
+    ),
+  });
+  server.registerTool(
+    "answer_suggestion",
+    {
+      description:
+        "家族から自分の予約に届いたキャンセル・確定の提案に答える。受けると提案どおりになり（確定なら confirm_reservation と" +
+        "同じく、同じプランの残りは要キャンセルになる）、誰の提案を受けたかが記録に残る。" +
+        "断ると提案の印が消える。どちらにするかはユーザーが決めることなので、聞かずに呼ばない",
+      inputSchema: answerInput.passthrough(),
+    }, // deno-lint-ignore no-explicit-any
+    (args: any) => {
+      const parsed = answerInput.safeParse(args ?? {});
+      if (!parsed.success) return invalidArgs(parsed.error.issues);
+      const path = `/api/reservations/${parsed.data.id}/suggest`;
+      return parsed.data.answer === "accept"
+        ? callApi(cfg, "POST", `${path}/accept`)
+        : callApi(cfg, "DELETE", path);
     },
   );
   const tripPeopleInput = z.object({
