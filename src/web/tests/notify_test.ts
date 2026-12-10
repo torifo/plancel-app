@@ -1,7 +1,9 @@
 import { assertEquals } from "jsr:@std/assert@^1.0.19";
 import {
   type NotifyDeps,
+  queueNotice,
   sweepDeadlineNotifications,
+  sweepNotices,
   sweepSuggestionNotifications,
 } from "../notify.ts";
 import { boundaryMs, freeDeadlineMs } from "../policy.ts";
@@ -705,6 +707,25 @@ Deno.test("proposals: the owner is told once, by LINE when linked, and the next 
     assertEquals(await sweepSuggestionNotifications(withLine(makeDeps(kv, sent), pushed)), 1);
     assertEquals([pushed.length, pushed[0]?.to, sent.length], [1, "U-mom", 1]);
     assertEquals(pushed[0]!.text.includes("確定を提案"), true);
+  } finally {
+    kv.close();
+  }
+});
+
+Deno.test("notices: one bundled message per user, sent once, retried after a failed send", async () => {
+  const kv = await Deno.openKv(":memory:");
+  try {
+    const ids = makeAuthIds();
+    const a = await getOrCreateUserByEmail(kv, "a@x.jp", ids);
+    await linkLineUser(kv, a.id, "U-a", ids);
+    await queueNotice(kv, a.id, "01", "母 さんが「宿」（2026/12/19）をキャンセルしました");
+    await queueNotice(kv, a.id, "02", "母 さんが「車」（2026/12/19）をキャンセルしました");
+    assertEquals(await sweepNotices(withLine(makeDeps(kv, []), [], true)), 0);
+    const pushed: { to: string; text: string }[] = [];
+    assertEquals(await sweepNotices(withLine(makeDeps(kv, []), pushed)), 1);
+    assertEquals(pushed.map((p) => p.to), ["U-a"]);
+    assertEquals(pushed[0]!.text.includes("「宿」") && pushed[0]!.text.includes("「車」"), true);
+    assertEquals(await sweepNotices(withLine(makeDeps(kv, []), pushed)), 0);
   } finally {
     kv.close();
   }

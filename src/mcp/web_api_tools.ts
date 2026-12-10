@@ -293,8 +293,8 @@ const patchInput = z.object({
 
 const ROLE_DESC =
   '共有相手の権限: "viewer"（見るだけ・既定）/ "editor"（編集もできる）。viewer もキャンセル規定' +
-  "（policy・policyFrom・policyChecked）だけは直せ、直した人が記録に残る。確定・キャンセル・削除・" +
-  "招待・権限変更はどちらの権限でもオーナー専用";
+  "（policy・policyFrom・policyChecked）だけは直せ、直した人が記録に残る。もうお店にキャンセルした予約は、" +
+  "どちらの権限でも cancel_reservation でキャンセル済みにできる。確定・削除・招待・権限変更はオーナー専用";
 
 const shareInput = z.object({
   id: z.string().min(1).describe("予約ID"),
@@ -685,7 +685,9 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
     [
       "cancel_reservation",
       "cancel",
-      "予約をキャンセル済みにする（お店へのキャンセルの連絡が済んだあとに呼ぶ。期限の見張りから外れる）",
+      "予約をキャンセル済みにする（お店へのキャンセルの連絡が済んだあとに呼ぶ。期限の見張りから外れる）。" +
+      "共有された予約でも、もうお店にキャンセルしたなら呼べる（持ち主とほかの家族に知らせが届く）。" +
+      "まだキャンセルしていないなら suggest_to_owner で提案する",
     ],
     ["restore_reservation", "restore", "キャンセル済み/要キャンセルの予約を候補に復元する"],
   ];
@@ -941,7 +943,7 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
     "suggest_to_owner",
     {
       description:
-        "共有されている（他の人が持ち主の）予約に、キャンセルか確定を提案する。確定・キャンセルは持ち主だけができるので、" +
+        "共有されている（他の人が持ち主の）予約に、キャンセルか確定を提案する。確定と、まだお店にキャンセルしていない予約をどうするかは持ち主が決めるので、" +
         "提案は持ち主の台帳に印として残り、持ち主に LINE（未連携ならメール）で届く。予約そのものは変わらない。" +
         "自分の予約には使わない（そのまま confirm_reservation / cancel_reservation などで変えられる。" +
         "家族から届いた提案に答えるのは answer_suggestion）。" +

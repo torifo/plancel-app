@@ -72,6 +72,7 @@ import { requestSync, sweepDirtySync, type SyncDeps } from "../web/calendar/sync
 import {
   EMAIL_DAILY_CAP_DEFAULT,
   sweepDeadlineNotifications,
+  sweepNotices,
   sweepSuggestionNotifications,
 } from "../web/notify.ts";
 import {
@@ -418,6 +419,21 @@ if (import.meta.main) {
             ...(webNotifyLine !== null ? { line: webNotifyLine } : {}),
           });
           if (told > 0) log.info("web proposal notifications sent", { told });
+        },
+      },
+      {
+        name: "web notice sweep",
+        run: async () => {
+          const told = await sweepNotices({
+            kv: store.kv,
+            nowMs: clock.now().epochMilliseconds,
+            baseUrl: webNotifyBaseUrl,
+            send: webNotifySend,
+            emailDailyCap,
+            allowedEmails,
+            ...(webNotifyLine !== null ? { line: webNotifyLine } : {}),
+          });
+          if (told > 0) log.info("web notices sent", { told });
         },
       },
       // Once a day, ask each provider whether it is still there. A retired

@@ -2794,7 +2794,14 @@
       border: 1px dashed var(--lamp);
       border-radius: 999px;
       padding: 0 calc(7px * var(--fs));
-      white-space: nowrap;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+    .i-ans {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
     }
     .i-chev {
       width: 8px;
@@ -4592,7 +4599,7 @@
             <button class="btn-primary" id="ts_add" style="flex:0 0 auto;white-space:nowrap">検索して追加</button>
           </div>
           <label class="inv-perm"><input type="checkbox" id="ts_role"><span>編集もできるようにする（日時・金額・場所・キャンセル規定などの直し）</span></label>
-          <div class="hint" style="margin:4px 0 0">確定・キャンセル・削除は、それぞれの予約の持ち主だけが行えます。</div>
+          <div class="hint" style="margin:4px 0 0">確定・削除は、それぞれの予約の持ち主だけが行えます。お店にもうキャンセルした予約は、共有された人もキャンセル済みにできます（ほかの人に知らせます）。</div>
         </div>
         <div class="hint" id="ts_msg" style="margin-top:6px;min-height:16px" role="status" aria-live="polite"></div>
         <label style="margin-top:12px">この旅行を共有している人</label>
@@ -5637,7 +5644,7 @@
           );
           if (!ok) return;
           closeAll();
-          act("POST", `/api/reservations/${r.id}/drop`);
+          act("POST", `/api/reservations/${r.id}/drop`).then(() => r.shared && proposedSnack([r]));
         }
       );
       q("#cmpBody").querySelectorAll("[data-choose]").forEach((b) =>
@@ -5647,10 +5654,17 @@
           const fx = chooseEffects(win, losers, w.call);
           if (!confirm(`「${win.service}」に決めます。\n\n${fx.lines.join("\n")}\n\nよろしいですか？`)) return;
           closeAll();
-          act("POST", `/api/reservations/${win.id}/choose`, { over: losers.map((r) => r.id) });
+          act("POST", `/api/reservations/${win.id}/choose`, { over: losers.map((r) => r.id) })
+            .then(() => proposedSnack(losers.filter((r) => r.shared)));
         }
       );
       q("#compareOverlay").classList.add("on");
+    }
+    // 提案は予約を変えないので、押しても何も起きなかったと思われないよう、届いた先と次の手を言う。
+    function proposedSnack(rows) {
+      if (!rows.length) return;
+      const done = rows.some((r) => !unbooked(r)) ? "。お店にもうキャンセルしたなら、その予約の「キャンセルした」で記録できます" : "";
+      showSnack(`${rows[0].shared.ownerDisplayName}さんにキャンセルを提案しました${done}`);
     }
     // 予約の種類。宿に限らず、飛行機・特急・バス・車も同じ台帳で扱う（2026-11-12）。
     const KIND_LABEL2 = {
@@ -6346,11 +6360,28 @@
           const r = data.find((x) => x.id === b.dataset.accept);
           if (!r || !r.suggestion) return;
           const ok = confirm(
-            r.suggestion.action === "cancel"
-              ? `「${r.service}」を要キャンセルにします。宿や店への連絡はご自分でお願いします。よろしいですか？`
-              : `「${r.service}」で確定します。同じ候補グループの他の候補は要キャンセルになります。よろしいですか？`,
+            r.suggestion.action === "confirm"
+              ? `「${r.service}」で確定します。同じ候補グループの他の候補は要キャンセルになります。よろしいですか？`
+              : unbooked(r)
+              ? `「${r.service}」を見送りにします。まだ予約していないので、連絡は要りません。よろしいですか？`
+              : `「${r.service}」を要キャンセルにします。宿や店への連絡はご自分でお願いします。よろしいですか？`,
           );
           if (ok) act("POST", `/api/reservations/${r.id}/suggest/accept`);
+        }
+      );
+      document.querySelectorAll("[data-member-cancel]").forEach((b) =>
+        b.onclick = async () => {
+          const r = data.find((x) => x.id === b.dataset.memberCancel);
+          if (!r || !r.shared) return;
+          const owner = r.shared.ownerDisplayName;
+          if (!confirm(`「${r.service}」をキャンセル済みにします。お店へのキャンセルが済んでいるときに押してください。${owner}さんとほかの家族に知らせます。よろしいですか？`)) return;
+          try {
+            await api("POST", `/api/reservations/${r.id}/cancel`);
+            showSnack(`「${r.service}」をキャンセル済みにしました。${owner}さんたちに知らせます`);
+          } catch (e) {
+            failed(e);
+          }
+          await refresh();
         }
       );
       document.querySelectorAll("[data-decline]").forEach((b) =>
@@ -6599,7 +6630,7 @@
           }さん: ${esc(r.service)} を${cancel ? "キャンセルする" : "確定する"}</b></div><div class="ds">${
             fmtDate(startMs(r))
           } · ${r.amount ? yen(r.amount) : "金額未定"}</div><div class="btns"><button class="rowbtn act" data-accept="${r.id}">${
-            cancel ? "要キャンセルにする" : "確定する"
+            answerLabel(r)
           }</button><button class="rowbtn" data-decline="${r.id}">そのままにする</button></div></div>`,
         );
       }
@@ -6641,7 +6672,7 @@
               esc(r.service)
             }をキャンセル</b> ✂</div><div class="ds">${ds}</div>${whose(r)}<div class="ds">キャンセルの連絡は${
               esc(r.shared.ownerDisplayName)
-            }さんがします</div></div>`
+            }さんがします。お店にもうキャンセルしたなら記録できます</div><div class="btns"><button class="rowbtn" data-member-cancel="${r.id}">✓ キャンセルした</button></div></div>`
             : `<div class="rail-item"><div class="lb">${label}</div><div class="tt"><b>${
               esc(r.service)
             }をキャンセル</b> ✂</div><div class="ds">${ds}</div><div class="btns"><button class="rowbtn act" data-cancel="${r.id}">✓ キャンセルした</button><button class="rowbtn" data-restore="${r.id}">↩ 候補に戻す</button></div></div>`,
@@ -7091,6 +7122,14 @@
       }${dup}${sug}`;
       return { meta };
     }
+    // 家族からの提案に答えるボタン。開かなくても押せるよう、カードの見出し側に出す（本人 2026-12-10）。
+    function answerLabel(r) {
+      return r.suggestion.action === "confirm" ? "確定する" : unbooked(r) ? "見送りにする" : "要キャンセルにする";
+    }
+    function answerBtns(r) {
+      if (!r.suggestion || r.shared || viewingDemo) return "";
+      return `<span class="i-ans"><button class="rowbtn act" data-accept="${r.id}">${answerLabel(r)}</button><button class="rowbtn" data-decline="${r.id}">そのままにする</button></span>`;
+    }
     function itemHtml(r, inAlt) {
       const now = Date.now();
       const start = startMs(r);
@@ -7118,7 +7157,7 @@
         `<span class="i-when">${when}</span>` +
         `<span class="i-main"><span class="i-name">${kindTag(r)}<b>${esc(r.service)}</b></span>` +
         `<span class="i-sub">${sub}</span>` +
-        `<span class="i-meta">${rank}${rowState(r, now).meta}</span></span>` +
+        `<span class="i-meta">${rank}${rowState(r, now).meta}</span>${answerBtns(r)}</span>` +
         `<span class="i-chev" aria-hidden="true"></span></summary>` +
         `<div class="i-body">${rowHtml(r, true)}</div></details>`;
     }
@@ -7136,7 +7175,7 @@
         `<span class="i-when bk-n">${r.people ? `${r.people}人` : "人数?"}</span>` +
         `<span class="i-main"><span class="i-sub bk-top">${top}</span>` +
         (r.fare ? `<span class="i-sub">${esc(r.fare)}</span>` : "") +
-        `<span class="i-meta">${rowState(r, Date.now()).meta}</span></span>` +
+        `<span class="i-meta">${rowState(r, Date.now()).meta}</span>${answerBtns(r)}</span>` +
         `<span class="i-chev" aria-hidden="true"></span></summary>` +
         `<div class="i-body">${rowHtml(r, true)}</div></details>`;
     }
@@ -7319,9 +7358,7 @@
         notesHtml(r);
       const off = r.status === "to_cancel" ? " off" : "";
       const cut = r.status === "to_cancel" ? ` <span class="cut">✂ 要キャンセル</span>` : "";
-      // 共有された予約（自分はメンバー）: オーナー表示名を行内に出す。編集を許された
-      // メンバー（role==="editor"）だけ「編集」を出す。確定・キャンセル・削除・招待は
-      // オーナー専用なので、editor にも出さない（サーバも 403 で弾く）。
+      // 共有された予約（自分はメンバー）: 編集は editor だけ。確定・削除・招待はオーナー専用（サーバも 403）。
       if (r.shared) {
         const canEdit = r.shared.role === "editor";
         const shareTools = canEdit
@@ -7329,24 +7366,30 @@
           : canEditPolicy()
           ? `<div class="tools"><a data-edit-policy="${r.id}">規定を直す</a></div>`
           : "";
-        // 確定と取り消しは持ち主だけ。共有された側は「提案」までで、持ち主に届く
-        // （オーナー 2026-11-13「招待してもらった宿のプランをキャンセルに推奨する方法」）。
+        // もうお店にキャンセルしたなら誰でも記録し、まだなら持ち主に提案する（本人 2026-12-10）。
         const live = r.status === "candidate" || r.status === "confirmed";
         const sg = r.suggestion;
         const owner = esc(r.shared.ownerDisplayName);
-        const suggestBox = viewingDemo || !live ? "" : sg
+        const doneBtn = !viewingDemo && !unbooked(r) && (live || r.status === "to_cancel")
+          ? `<button class="rowbtn" data-member-cancel="${r.id}">✓ キャンセルした</button>`
+          : "";
+        const suggestBox = viewingDemo ? "" : r.status === "to_cancel"
+          ? `<div class="sug-box"><span>${owner}さんが要キャンセルにしています。お店にキャンセルしたら押します。</span>${doneBtn}</div>`
+          : !live ? "" : sg
           ? `<div class="sug-box"><span>${
             sg.mine ? "" : esc(sg.byName) + "さんが"
           }${owner}さんに${sg.action === "cancel" ? "キャンセル" : "確定"}を提案しています${
             sg.note ? `（${esc(sg.note)}）` : ""
           }。</span>${
             sg.mine ? `<button class="rowbtn" data-suggest="${r.id}" data-act="withdraw">提案を取り下げる</button>` : ""
-          }</div>`
-          : `<div class="sug-box"><span>確定とキャンセルは${owner}さんが行います。提案すると${owner}さんに届きます。</span>${
+          }${doneBtn}</div>`
+          : `<div class="sug-box"><span>確定は${owner}さんが決めます。${
+            doneBtn ? "お店にもうキャンセルしたら「キャンセルした」、まだなら「キャンセルを提案」。どちらも" : "「キャンセルを提案」は"
+          }${owner}さんに届きます。</span>${
             r.status === "candidate"
               ? `<button class="rowbtn" data-suggest="${r.id}" data-act="confirm">確定を提案</button>`
               : ""
-          }<button class="rowbtn" data-suggest="${r.id}" data-act="cancel">キャンセルを提案</button></div>`;
+          }<button class="rowbtn" data-suggest="${r.id}" data-act="cancel">キャンセルを提案</button>${doneBtn}</div>`;
         return `<div class="resv${off}">
         <div>${
           inItem ? "" : `<div class="name"><b>${esc(r.service)}</b>${cut}</div><div class="sub">${sub}</div>`
@@ -7397,12 +7440,8 @@
         ? `<span class="tl"><a data-drop-own="${r.id}">いらなくなった</a></span>`
         : "";
       const tools = `<div class="tools">${inviteLink}<span class="tl"><a data-edit="${r.id}">編集</a></span>${dropLink}<span class="tl"><a data-del="${r.id}">削除</a></span>${cancelLink}</div>`;
-      const sgOwn = r.suggestion && !viewingDemo
-        ? `<div class="sug-box"><span>${esc(r.suggestion.byName)}さんから${
-          r.suggestion.action === "cancel" ? "キャンセル" : "確定"
-        }の提案があります${r.suggestion.note ? `（理由: ${esc(r.suggestion.note)}）` : ""}。</span><button class="rowbtn act" data-accept="${r.id}">${
-          r.suggestion.action === "cancel" ? "要キャンセルにする" : "確定する"
-        }</button><button class="rowbtn" data-decline="${r.id}">そのままにする</button></div>`
+      const sgOwn = r.suggestion?.note && !viewingDemo
+        ? `<div class="sug-box"><span>${esc(r.suggestion.byName)}さんの理由: ${esc(r.suggestion.note)}</span></div>`
         : "";
       return `<div class="resv${off}">
         <div>${

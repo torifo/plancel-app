@@ -192,7 +192,7 @@ Deno.test("invite is owner-only: the demo ledger cannot share (403)", async () =
   });
 });
 
-Deno.test("viewer cannot edit / confirm / cancel / delete a shared reservation (403)", async () => {
+Deno.test("viewer cannot edit / confirm / delete a shared reservation (403)", async () => {
   await withKv(async (kv) => {
     const ids = makeAuthIds();
     const { owner, member, rid } = await shared(kv, ids, "viewer");
@@ -201,7 +201,6 @@ Deno.test("viewer cannot edit / confirm / cancel / delete a shared reservation (
       const [method, path] of [
         ["PATCH", `${BASE}/${rid}`],
         ["POST", `${BASE}/${rid}/confirm`],
-        ["POST", `${BASE}/${rid}/cancel`],
         ["DELETE", `${BASE}/${rid}`],
       ] as const
     ) {
@@ -275,7 +274,7 @@ Deno.test("editor patches the OWNER's record and fires the owner's calendar sync
   });
 });
 
-Deno.test("editor still cannot confirm / cancel / delete / invite / re-grade (403)", async () => {
+Deno.test("editor still cannot confirm / restore / delete / invite / re-grade (403)", async () => {
   await withKv(async (kv) => {
     const ids = makeAuthIds();
     const { member, rid } = await shared(kv, ids, "editor");
@@ -284,7 +283,6 @@ Deno.test("editor still cannot confirm / cancel / delete / invite / re-grade (40
     for (
       const [method, path, body] of [
         ["POST", `${BASE}/${rid}/confirm`, undefined],
-        ["POST", `${BASE}/${rid}/cancel`, undefined],
         ["POST", `${BASE}/${rid}/restore`, undefined],
         ["DELETE", `${BASE}/${rid}`, undefined],
         ["POST", `${BASE}/${rid}/members`, { q: "o2@x.jp" }],
@@ -294,6 +292,43 @@ Deno.test("editor still cannot confirm / cancel / delete / invite / re-grade (40
       const res = await asUser(kv, ids, member, method, path, body);
       assertEquals(res.status, 403, `${method} ${path} should be 403`);
     }
+  });
+});
+
+Deno.test("a member records a cancellation already made; everyone else is told, the member is not", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const { owner, member, rid } = await shared(kv, ids, "viewer");
+    const third = await getOrCreateUserByEmail(kv, "t@x.jp", ids);
+    await asUser(kv, ids, owner, "POST", `${BASE}/${rid}/members`, { q: "t@x.jp" });
+    const stranger = await getOrCreateUserByEmail(kv, "s@x.jp", ids);
+    assertEquals((await asUser(kv, ids, stranger, "POST", `${BASE}/${rid}/cancel`)).status, 404);
+
+    assertEquals((await asUser(kv, ids, member, "POST", `${BASE}/${rid}/cancel`)).status, 200);
+    const r = (await (await asUser(kv, ids, owner, "GET", BASE)).json()).reservations[0];
+    assertEquals(r.status, "cancelled");
+    assertEquals([r.log.at(-1).what, r.log.at(-1).by], ["cancelled", member.id]);
+    const told = async (u: WebUser) =>
+      (await Array.fromAsync(kv.list<string>({ prefix: ["web_notice", u.id] }))).map((e) =>
+        e.value
+      );
+    assertEquals((await told(owner)).length, 1);
+    assertStringIncludes((await told(owner))[0]!, "「宿」");
+    assertStringIncludes((await told(owner))[0]!, "キャンセルしました");
+    assertEquals((await told(third)).length, 1);
+    assertEquals(await told(member), []);
+  });
+});
+
+Deno.test("a member cannot mark an unbooked idea cancelled: that stays a proposal (400)", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const { owner, member, rid } = await shared(kv, ids, "editor");
+    await asUser(kv, ids, owner, "PATCH", `${BASE}/${rid}`, { booked: false });
+    const res = await asUser(kv, ids, member, "POST", `${BASE}/${rid}/cancel`);
+    assertEquals(res.status, 400);
+    const r = (await (await asUser(kv, ids, owner, "GET", BASE)).json()).reservations[0];
+    assertEquals(r.status, "confirmed");
   });
 });
 

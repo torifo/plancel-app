@@ -112,6 +112,7 @@ import {
   removeMember,
   setMemberRole,
 } from "./sharing.ts";
+import { queueNotice } from "./notify.ts";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -251,7 +252,7 @@ async function memberGate(
   kv: Deno.Kv,
   actor: WebUser | null,
   resvId: string,
-  need: "edit" | "policy",
+  need: "edit" | "policy" | "member",
 ): Promise<MemberGrant | Response>;
 async function memberGate(
   kv: Deno.Kv,
@@ -263,7 +264,7 @@ async function memberGate(
   kv: Deno.Kv,
   actor: WebUser | null,
   resvId: string,
-  need: "edit" | "policy" | "owner",
+  need: "edit" | "policy" | "member" | "owner",
 ): Promise<MemberGrant | Response> {
   const share = actor === null ? null : await findShare(kv, actor.id, resvId);
   if (share === null) return json({ error: "not found" }, 404);
@@ -647,7 +648,32 @@ export async function handleWebApi(
       mutated(r.id);
       return json({ reservation: logged ?? r });
     }
-    return await memberGate(kv, user, id, "owner");
+    // Any invited member records a cancellation they already made, and everyone else is told (owner 2026-12-10).
+    const grant = await memberGate(kv, user, id, "member");
+    if (grant instanceof Response) return grant;
+    const cur = await getReservation(kv, grant.ledger, id);
+    if (cur === null) return json({ error: "not found" }, 404);
+    if (cur.booked === false || !["candidate", "confirmed", "to_cancel"].includes(cur.status)) {
+      return json({
+        error: "invalid",
+        message:
+          "キャンセル済みにできるのは、予約してあってまだ使っていない予約だけです。案は持ち主に提案してください",
+      }, 400);
+    }
+    const done = await cancelReservation(kv, grant.ledger, id, ids, actor);
+    if (done === null) return json({ error: "not found" }, 404);
+    const logged = await logIt(grant.ledger, id, "cancelled");
+    mutated(id, grant.ownerUser);
+    const day = cur.startsAt.slice(0, 10).replaceAll("-", "/");
+    const text = `${displayLabel(user!)} さんが「${cur.service}」（${day}）をキャンセルしました`;
+    const told = [
+      grant.ownerUser.id,
+      ...(await listMembers(kv, grant.ownerUser.id, id)).map((m) => m.userId),
+    ];
+    for (const to of new Set(told)) {
+      if (to !== user!.id) await queueNotice(kv, to, ids.newId(), text);
+    }
+    return json({ reservation: logged ?? done });
   }
   // Merge: POST /api/reservations/:id/merge {from} — :id is kept, `from` is
   // folded into it and removed. `from` must be the caller's own (you may only

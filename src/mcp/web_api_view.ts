@@ -802,7 +802,8 @@ export const API_ERROR_HINTS: Record<string, string> = {
   cannot_share_with_self: "自分自身には共有できません。",
   forbidden:
     "この操作は予約の持ち主だけができます。編集できる共有なら、日時・金額・キャンセル規定などは直せます" +
-    "（確定・キャンセル・削除・招待は持ち主だけ）。見るだけの共有で直せるのはキャンセル規定" +
+    "（確定・削除・招待は持ち主だけ。もうお店にキャンセルした予約は誰でも cancel_reservation で" +
+    "キャンセル済みにできる）。見るだけの共有で直せるのはキャンセル規定" +
     "（policy・policyFrom・policyChecked だけを渡す）で、それ以外は持ち主に頼んでください" +
     "（キャンセルや確定なら suggest_to_owner で提案できます）。",
   invalid: "入力の形式が違います。issues の path と message を見て直してください。",
