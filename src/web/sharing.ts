@@ -93,13 +93,16 @@ export async function setMemberRole(
   memberUserId: string,
   role: MemberRole,
 ): Promise<Membership | null> {
-  const cur = await getMembership(kv, ownerUserId, resvId, memberUserId);
+  const e = await kv.get([MEMBERS, ownerUserId, resvId, memberUserId]);
+  const cur = readMembership(e.value);
   if (cur === null) return null;
   const val: Membership = { ...cur, role };
-  await kv.atomic()
+  // Checked: a member removed in the meantime must not be brought back by a late re-grade.
+  const done = await kv.atomic().check(e)
     .set([MEMBERS, ownerUserId, resvId, memberUserId], val)
     .set([SHARED_IN, memberUserId, ownerUserId, resvId], val)
     .commit();
+  if (!done.ok) return null;
   return val;
 }
 

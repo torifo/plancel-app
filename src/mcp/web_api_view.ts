@@ -148,10 +148,10 @@ export const LOG_WORDS: Record<string, string> = {
   dropped: "いらなくなった",
   cancelled: "キャンセルした",
   restored: "候補に戻した",
-  proposed_cancel: "キャンセルを提案",
-  proposed_confirm: "確定を提案",
-  accepted: "提案を受け入れた",
-  declined: "提案を見送った",
+  proposed_cancel: "「キャンセルでどう？」と聞いた",
+  proposed_confirm: "「これにしよう」と伝えた",
+  accepted: "聞かれたとおりにした",
+  declined: "そのままにした",
 };
 
 const jstOfMs = (ms: number): string =>

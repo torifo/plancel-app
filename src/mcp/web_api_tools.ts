@@ -730,7 +730,8 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
     {
       description:
         "予約を完全に削除する（復元不可）。共有していた相手の台帳には、誰がいつ消したかと理由が60日残る。" +
-        "要らなくなっただけなら、削除より drop_reservation（要キャンセル・見送り）",
+        "要らなくなっただけなら、削除より drop_reservation（要キャンセル・見送り）。共有された予約でも、" +
+        "まだ予約していない候補なら消せる（持ち主とほかの家族に、消した人と reason が届く）。予約済みのものは消せない",
       inputSchema: reasonInput.passthrough(),
     }, // deno-lint-ignore no-explicit-any
     (args: any) => {
@@ -915,9 +916,9 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
         "同じ夜に重なっている宿や、同じ時間帯に重なっている飛行機・電車・バス、同じ期間に重なっている駐車場（一覧の overlaps）のうち、どれにするかを" +
         "決める。id の予約を確定し、overIds の予約を" +
         "「要キャンセル」（まだ予約していない案は見送り）にする。外す方が確定済みでもそのまま呼べる（replace の" +
-        "指定は要らない）。変えられるのは自分の予約だけで、共有されている" +
-        "他の人の予約は変わらず、持ち主への提案になる（応答の needsOwner に、誰の予約に何を提案したかが出る。need が" +
-        " confirm なら確定、cancel ならキャンセルの提案で、suggested: true なら持ち主に知らせが届く）。" +
+        "指定は要らない）。外れるのは同じプランのものと id と実際に重なるものだけを overIds に入れる。共有されている" +
+        "他の人の予約は、まだ予約していない候補なら消え（needsOwner の removed: true）、予約済みなら持ち主に" +
+        "「キャンセルでどう？」と聞く（suggested: true。need が confirm なら「これにしよう」と伝える）。" +
         "要キャンセルになった予約のキャンセルの連絡はユーザー自身が行い、無料でキャンセルできる期限は一覧の" +
         "その予約の freeUntil。affected と needsOwner を" +
         "必ずユーザーに伝える。どちらにするかはユーザーが決めることなので、聞かずに呼ばない。" +
@@ -975,7 +976,8 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
     {
       description:
         "家族から自分の予約に届いたキャンセル・確定の提案に答える。受けると提案どおりになり（確定なら confirm_reservation と" +
-        "同じく、同じプランの残りは要キャンセルになる）、誰の提案を受けたかが記録に残る。" +
+        "同じく、同じプランの残りは要キャンセルになる。まだ予約していない候補へのキャンセルなら、その候補は消える）、" +
+        "誰の提案を受けたかが記録に残る。" +
         "断ると提案の印が消える。どちらにするかはユーザーが決めることなので、聞かずに呼ばない",
       inputSchema: answerInput.passthrough(),
     }, // deno-lint-ignore no-explicit-any
@@ -1077,7 +1079,8 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
       description:
         "要らなくなった予約を外す（画面の「いらなくなった」。人数より多く取ってある予約を外すときも）。自分の予約は" +
         "要キャンセル（まだ予約していない案なら見送り）になり、キャンセルの連絡はユーザー自身が行う。共有された" +
-        "予約は持ち主へのキャンセルの提案になる（応答の suggested: true）。reason は記録に残り家族にも見える。" +
+        "予約は、まだ予約していない候補ならその場で消え（応答の removed: true）、予約済みなら持ち主に" +
+        "「キャンセルでどう？」と聞く（suggested: true）。reason は記録に残り家族にも見える。" +
         "どれを外すかはユーザーが決めることなので、聞かずに呼ばない",
       inputSchema: reasonInput.passthrough(),
     }, // deno-lint-ignore no-explicit-any

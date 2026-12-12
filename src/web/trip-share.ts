@@ -47,8 +47,14 @@ async function readGroup(kv: Deno.Kv, ownerUserId: string, fold: string) {
   return parsed.success ? parsed.data : null;
 }
 
-async function writeGroup(kv: Deno.Kv, ownerUserId: string, fold: string, group: TripGroup) {
-  let tx = kv.atomic();
+async function writeGroup(
+  kv: Deno.Kv,
+  ownerUserId: string,
+  fold: string,
+  group: TripGroup,
+  from?: Deno.KvEntryMaybe<unknown>,
+): Promise<boolean> {
+  let tx = from === undefined ? kv.atomic() : kv.atomic().check(from);
   tx = group.members.length === 0
     ? tx.delete([GROUP, ownerUserId, fold])
     : tx.set([GROUP, ownerUserId, fold], group);
@@ -59,7 +65,7 @@ async function writeGroup(kv: Deno.Kv, ownerUserId: string, fold: string, group:
       addedAt: m.addedAt,
     });
   }
-  await tx.commit();
+  return (await tx.commit()).ok;
 }
 
 /** The trip share `userId` is in for `name`: their own, or one they were invited to. */
@@ -156,10 +162,22 @@ export async function inviteToTrip(
   const theirs = await findTripShare(kv, target.id, name);
   if (theirs !== null && theirs.ownerUserId !== owner.id) return { kind: "in_other_share" };
 
-  const group: TripGroup = existing?.group ??
-    { name: name.trim(), members: [], created_at: ids.nowIso() };
-  group.members = [...group.members, { userId: target.id, role, addedAt: ids.nowIso() }];
-  await writeGroup(kv, owner.id, fold, group);
+  // Written over the version it was built from, so two invites at once do not drop one of them.
+  let group: TripGroup | null = null;
+  for (let attempt = 0; attempt < 5 && group === null; attempt++) {
+    const e = await kv.get([GROUP, owner.id, fold]);
+    const base = tripGroupSchema.safeParse(e.value);
+    const g: TripGroup = base.success
+      ? base.data
+      : { name: name.trim(), members: [], created_at: ids.nowIso() };
+    g.members = [...g.members.filter((m) => m.userId !== target.id), {
+      userId: target.id,
+      role,
+      addedAt: ids.nowIso(),
+    }];
+    if (await writeGroup(kv, owner.id, fold, g, e)) group = g;
+  }
+  if (group === null) throw new Error("trip share kept changing; try again");
   const share: TripShare = { ownerUserId: owner.id, fold, group };
   const shared = await syncTripShare(kv, share, ids);
   // The invitee sees the party size the owner set, not a guess from seat counts.

@@ -3753,7 +3753,6 @@
       <div class="statusrow">
         <div class="chips">
           <span class="chip lamp" id="chipNext">◆ 次の無料キャンセル期限 読み込み中…</span>
-          <span class="chip">最大キャンセル料 <b style="color:var(--danger-ink)" id="stLoss">読み込み中…</b></span>
         </div>
         <div class="miniacts">
           <button class="btn-ghost mini" id="addBtn">＋手動で追加</button>
@@ -4060,8 +4059,8 @@
               <p class="help-p">共有された予約も「今日やること」に並びます（「〜さんの予約」と付きます）。開いた行の<b>「記録」</b>に、誰がいつ予約した・いらなくなった（理由）・提案したかが残ります。持ち主が共有していた予約を削除すると、履歴の「削除された共有の予約」に、誰が・いつ・理由が60日残ります。iPhone のホーム画面のアプリでは、家族がほかのスマホで変えると上に<b>「最新にする」</b>が出ます。</p>
               <p class="help-p">旅行に入っている予約は、開くと出る「旅行ごと共有」からその旅行をまとめて共有します。旅行に入っていない予約を1件だけ見せたいときは、予約を開いて「招待」を押し、相手のメールアドレスかユーザーIDを正確に入れて追加します。相手の台帳にもその予約が並び、期限のお知らせもそれぞれのLINEやメールに届きます。</p>
               <p class="help-p">招待するときに<b>「編集もできるようにする」</b>にチェックを入れると、相手も<b>候補グループ名・お店の名前・日時・金額・場所・キャンセル規定</b>を直せます。チェックしなければ見るだけです。あとから変えたくなったら、招待画面の一覧で「編集できるようにする」・「見るだけにする」を切り替えられます。</p>
-              <p class="help-p"><b>確定・キャンセル・削除・招待はオーナーだけ</b>です。確定は候補グループ全体を動かし、削除は元に戻せないので、細かい直しを任せた相手には開いていません。編集できるようにした相手も、この4つはできません。</p>
-              <p class="help-p">共有された予約は、開いて<b>「キャンセルを提案」「確定を提案」</b>を押すと、オーナーに LINE（未連携ならメール）で届きます。比べる画面で「こちらに決める」を押したときも、相手の予約には自動で提案が付きます。オーナーは「今日やること」から受けるかどうかを選べます。</p>
+              <p class="help-p"><b>確定・削除・招待はオーナーだけ</b>です。ただし、お店にもうキャンセルした予約は、共有された人も<b>「✓ お店にキャンセルした」</b>で記録できます。まだ予約していない候補は、共有された人も<b>「候補から消す」</b>で消せます。どちらも、ほかの家族に LINE（未連携ならメール）で届きます。</p>
+              <p class="help-p">まだお店にキャンセルしていないけれどやめたいときは、予約を開いて<b>「キャンセルでどう？と聞く」</b>、決めたいときは<b>「これにしようと伝える」</b>を押すと、オーナーに届きます。比べる画面で「こちらに決める」を押したときも、外れた家族の候補は消え、予約済みのものはオーナーに聞きます。オーナーは予約のカードか「今日やること」から答えます。</p>
               <p class="help-p">「どれか1つ」の囲みは、左のつまみで上下に並べ替えると<b>希望順</b>（上ほど希望が高い）になり、共有している人にも同じ順で見えます。並べ替えられるのは、囲みの予約を全部書き換えられるとき（自分の予約か、編集できるように共有された予約）です。</p>
             </div>
           </details>
@@ -5092,6 +5091,8 @@
     // 日付ブッキングしててどっちかを取るって比較をするのが理想」）。保存はせず、毎回
     // 行から求める。知らせて比べられるようにするだけで、登録・確定は止めない。
     // src/web/overlap.ts の写し — src/web/tests/overlap_mirror_test.ts が見張る。
+    // 2件が「どれか1つ」の関係か: 同じ候補の組か、同じ種類で期間が重なるか。
+    const overlapsWith = (a, b) => (a.plan != null && a.plan === b.plan) || findOverlaps([a, b]).length > 0;
     function findOverlaps(rows) {
       const DAY_MS = 86400000, JST_MS = 9 * 3600000, RIDE_MS = 3600000;
       const dayOf = (ms) => Math.floor((ms + JST_MS) / DAY_MS);
@@ -5253,7 +5254,7 @@
         if (r.plan) (byPlan[r.plan] = byPlan[r.plan] || []).push(r);
       });
       const addAlt = (kind, rs, title) => {
-        const u = { type: "alt", kind, key: `alt${Object.keys(altUnits).length}`, rows: rs, title };
+        const u = { type: "alt", kind, key: `alt:${rs.map((r) => r.id).sort()[0]}`, rows: rs, title };
         units.push(u);
         altUnits[u.key] = u;
         rs.forEach((r) => taken.add(r.id));
@@ -5390,13 +5391,13 @@
       if (win.shared) {
         if (win.status !== "confirmed") {
           changes++;
-          lines.push(`「${win.service}」の確定を ${win.shared.ownerDisplayName} さんに提案します（${win.shared.ownerDisplayName} さんに届きます）。`);
+          lines.push(`「${win.service}」にしようと ${win.shared.ownerDisplayName} さんに伝えます。`);
         }
       } else if (win.status === "confirmed") {
-        lines.push(`「${win.service}」は確定済みのままです。`);
+        lines.push(`「${win.service}」は確定のままです。`);
       } else {
         changes++;
-        lines.push(`「${win.service}」を確定します。`);
+        lines.push(`「${win.service}」に決めます。`);
         const sib = win.plan
           ? data.filter((x) =>
             !x.shared && x.id !== win.id && x.plan === win.plan &&
@@ -5405,19 +5406,21 @@
           )
           : [];
         if (sib.length) {
-          lines.push(`同じ候補グループ「${win.plan}」の他の ${sib.length}件も「要キャンセル」になります。`);
+          lines.push(`同じ組「${win.plan}」のほかの ${sib.length}件も外れます（予約済みはキャンセルの連絡が要ります）。`);
         }
       }
       for (const r of losers) {
         if (r.shared) {
           changes++;
-          lines.push(`「${r.service}」のキャンセルを ${r.shared.ownerDisplayName} さんに提案します（${r.shared.ownerDisplayName} さんに届きます。予約はまだ変わりません）。`);
+          lines.push(unbooked(r)
+            ? `「${r.service}」は候補から消えます（${r.shared.ownerDisplayName} さんの台帳からも消え、届きます）。`
+            : `「${r.service}」は ${r.shared.ownerDisplayName} さんの予約です。「キャンセルでどう？」と聞きます（予約はまだ変わりません）。`);
         } else if (unbooked(r)) {
           changes++;
           lines.push(`「${r.service}」は見送りになります。`);
         } else {
           changes++;
-          lines.push(`「${r.service}」は「要キャンセル」になります。${call || "キャンセルの連絡"}はご自分でお願いします。`);
+          lines.push(`「${r.service}」はキャンセルすることになります。${call || "キャンセルの連絡"}はご自分でお願いします。`);
         }
       }
       return { lines, changes };
@@ -5445,6 +5448,8 @@
       if (!g || g.live.length < 2) return;
       // 比べるのは、まだ使える予約（候補・確定）だけ。要キャンセルになったものは外す。
       const members = g.live;
+      // 決めたもので外れるのは、同じ候補の組と、実際に重なるものだけ（つながった組の端どうしは両方使える）。
+      const losersOf = (win) => members.filter((x) => x.id !== win.id && overlapsWith(win, x));
       const w = OVERLAP_WORDS[g.kind];
       const ride = members.every((r) => r.kind === "flight" || r.kind === "train" || r.kind === "bus");
       const park = members.every((r) => r.kind === "parking");
@@ -5517,17 +5522,19 @@
           if (viewingDemo) return cell("foot", leftNote);
           return cell(
             "foot",
-            `<button class="rowbtn" data-drop="${r.id}">${r.shared ? "キャンセルを提案" : "これを外す"}</button>${leftNote}`,
+            `<button class="rowbtn" data-drop="${r.id}">${
+              r.shared ? (unbooked(r) ? "候補から消す" : "キャンセルでどう？と聞く") : "これを外す"
+            }</button>${leftNote}`,
           );
         }
-        const fx = chooseEffects(r, members.filter((x) => x.id !== r.id), w.call);
+        const fx = chooseEffects(r, losersOf(r), w.call);
         if (fx.changes === 0) {
           // 押しても変わらない列: いまの状態と、誰に何を頼むかだけを短く言う。
           const asks = [
             ...(r.shared && r.status !== "confirmed"
               ? [`確定は ${r.shared.ownerDisplayName} さんにお願いしてください。`]
               : []),
-            ...members.filter((x) => x.id !== r.id && x.shared).map((x) =>
+            ...losersOf(r).filter((x) => x.shared).map((x) =>
               `「${x.service}」のキャンセルは ${x.shared.ownerDisplayName} さんにお願いしてください。`
             ),
           ];
@@ -5637,34 +5644,53 @@
           if (!r) return;
           const ok = confirm(
             r.shared
-              ? `「${r.service}」のキャンセルを ${r.shared.ownerDisplayName} さんに提案します（${r.shared.ownerDisplayName} さんに届きます）。よろしいですか？`
+              ? (unbooked(r)
+                ? `「${r.service}」を候補から消します。家族みんなの台帳から消え、${r.shared.ownerDisplayName} さんに届きます。よろしいですか？`
+                : `「${r.service}」について ${r.shared.ownerDisplayName} さんに「キャンセルでどう？」と聞きます。予約はまだ変わりません。よろしいですか？`)
               : unbooked(r)
               ? `「${r.service}」を見送りにします。よろしいですか？`
               : `「${r.service}」を外して「要キャンセル」にします。キャンセルの連絡はご自分でお願いします。よろしいですか？`,
           );
           if (!ok) return;
           closeAll();
-          act("POST", `/api/reservations/${r.id}/drop`).then(() => r.shared && proposedSnack([r]));
+          if (r.shared) return dropShared([r], null);
+          act("POST", `/api/reservations/${r.id}/drop`);
         }
       );
       q("#cmpBody").querySelectorAll("[data-choose]").forEach((b) =>
         b.onclick = () => {
           const win = members.find((r) => r.id === b.dataset.choose);
-          const losers = members.filter((r) => r.id !== win.id);
+          const losers = losersOf(win);
           const fx = chooseEffects(win, losers, w.call);
           if (!confirm(`「${win.service}」に決めます。\n\n${fx.lines.join("\n")}\n\nよろしいですか？`)) return;
           closeAll();
-          act("POST", `/api/reservations/${win.id}/choose`, { over: losers.map((r) => r.id) })
-            .then(() => proposedSnack(losers.filter((r) => r.shared)));
+          act("POST", `/api/reservations/${win.id}/choose`, { over: losers.map((r) => r.id) }).then((res) => {
+            const ns = res?.needsOwner || [];
+            const owner = losers.find((r) => r.shared)?.shared.ownerDisplayName;
+            sharedSnack(owner, ns.filter((n) => n.removed).length, ns.filter((n) => n.need === "cancel" && n.suggested).length);
+          });
         }
       );
       q("#compareOverlay").classList.add("on");
     }
-    // 提案は予約を変えないので、押しても何も起きなかったと思われないよう、届いた先と次の手を言う。
-    function proposedSnack(rows) {
-      if (!rows.length) return;
-      const done = rows.some((r) => !unbooked(r)) ? "。お店にもうキャンセルしたなら、その予約の「キャンセルした」で記録できます" : "";
-      showSnack(`${rows[0].shared.ownerDisplayName}さんにキャンセルを提案しました${done}`);
+    // 家族の予約を外す: 予約していない候補はその場で消え、予約済みは持ち主に聞く（サーバが決める）。
+    // 何が起きたかは返ってきた中身どおりに言う（押しても何も起きなかったと思われないように）。
+    async function dropShared(rows, note) {
+      let removed = 0, asked = 0;
+      for (const r of rows) {
+        const res = await api("POST", `/api/reservations/${r.id}/drop`, { reason: note }).catch((e) => (failed(e), null));
+        if (res?.removed) removed++;
+        else if (res?.suggested) asked++;
+      }
+      await refresh();
+      sharedSnack(rows[0]?.shared?.ownerDisplayName, removed, asked);
+    }
+    function sharedSnack(owner, removed, asked) {
+      const parts = [
+        removed ? `${removed}件を候補から消しました` : "",
+        asked ? `${owner}さんに「キャンセルでどう？」と聞きました（予約はまだそのまま）` : "",
+      ].filter(Boolean);
+      if (parts.length) showSnack(parts.join("。"));
     }
     // 予約の種類。宿に限らず、飛行機・特急・バス・車も同じ台帳で扱う（2026-11-12）。
     const KIND_LABEL2 = {
@@ -5918,7 +5944,6 @@
       if (!dataLoaded) {
         const msg = loadError === null ? "読み込み中…" : "—";
         q("#chipNext").textContent = `◆ 次の無料キャンセル期限 ${msg}`;
-        q("#stLoss").textContent = msg;
       }
       const dls = active.map(freeDeadline).filter((d) => d && d > now).sort((a, b) => a - b);
       if (dataLoaded) q("#chipNext").innerHTML = dls.length
@@ -5926,7 +5951,6 @@
           Math.max(1, Math.ceil((dls[0] - now) / DAY))
         }日）`
         : "◆ 近い無料キャンセル期限なし";
-      if (dataLoaded) q("#stLoss").textContent = yen(active.reduce((s, r) => s + maxLoss(r), 0));
       renderDateScale(now);
       buildLookAlikes(active);
       buildUnits(active);
@@ -6136,8 +6160,12 @@
           }
         }
         expectYen += confirmedYen;
-        const money = `確定 ${yen(confirmedYen)}` +
-          (expectYen > confirmedYen ? ` · 見込み ${yen(expectYen)}` : "");
+        // 最大キャンセル料は旅行ごとに出す（全部の旅行を足した額は何の額か分からない。本人 2026-12-12）。
+        const lossYen = rows.reduce((n, r) => n + maxLoss(r), 0);
+        // 項目ごとにまとめて折り返す（「最大キャン／セル料」と語の途中で切れないように）。
+        const money = `<span class="nobr">確定 ${yen(confirmedYen)}</span>` +
+          (expectYen > confirmedYen ? ` · <span class="nobr">見込み ${yen(expectYen)}</span>` : "") +
+          (lossYen > 0 ? ` · <span class="nobr">最大キャンセル料 ${yen(lossYen)}</span>` : "");
         const open = us.filter(undecided);
         const dls = open.map((u) => unitDeadline(u, now)).filter(Boolean).sort((x, y) => x - y);
         const calls = rows.filter((r) => r.status === "to_cancel" && !r.shared).length;
@@ -6251,14 +6279,14 @@
         }
         // 共有されていて、持ち主が消した予約（オーナー 2026-11-29「誰が消したか」）。60日残る。
         if (goneShared.length) {
-          sections.push(`<h3>削除された共有の予約（${goneShared.length}件）</h3>
-          <p class="hint">共有されていた予約を、持ち主が台帳から削除しました。60日たつと、ここからも消えます。</p>
+          sections.push(`<h3>家族が消した予約（${goneShared.length}件）</h3>
+          <p class="hint">共有していた予約を、家族が台帳から消しました。誰がいつ、なぜ消したかを60日残します。</p>
           ${
             goneShared.map((g) => {
               const st = startMs(g);
               return `<div class="resv finished-row"><div><div class="name">${esc(g.service)}</div><div class="sub">${
                 Number.isNaN(st) ? "" : fmtDate(st) + " · "
-              }${esc(g.byName)}さんが ${fmtLogWhen(g.at)} に削除しました${g.reason ? `（理由: ${esc(g.reason)}）` : ""}</div></div>${
+              }${esc(g.byName)}さんが ${fmtLogWhen(g.at)} に消しました${g.reason ? `（${esc(g.reason)}）` : ""}</div></div>${
                 g.trip ? `<div class="sub" style="align-self:center">旅行: ${esc(g.trip)}</div>` : ""
               }</div>`;
             }).join("")
@@ -6318,16 +6346,20 @@
       document.querySelectorAll("[data-suggest]").forEach((b) =>
         b.onclick = () => {
           const path = `/api/reservations/${b.dataset.suggest}/suggest`;
-          if (b.dataset.act === "withdraw") return act("DELETE", path);
-          if (b.dataset.act !== "cancel") return act("POST", path, { action: b.dataset.act });
           const r = data.find((x) => x.id === b.dataset.suggest);
           const owner = r && r.shared ? r.shared.ownerDisplayName : "持ち主";
+          if (b.dataset.act === "withdraw") return act("DELETE", path);
+          if (b.dataset.act !== "cancel") {
+            return act("POST", path, { action: b.dataset.act })
+              .then((ok) => ok && showSnack(`${owner}さんに「これにしよう」と伝えました`));
+          }
           openSheet({
-            title: `「${r ? r.service : "この予約"}」のキャンセルを提案`,
-            lead: `確定とキャンセルは${owner}さんが行います。提案すると${owner}さんに届きます。`,
-            options: [{ value: "go", label: "キャンセルを提案する", desc: "理由も一緒に届き、記録に残ります", note: true }],
+            title: `「${r ? r.service : "この予約"}」について「キャンセルでどう？」と聞く`,
+            lead: `${owner}さんに届きます。予約はまだ変わりません。`,
+            options: [{ value: "go", label: "聞く", desc: "ひとことも一緒に届き、記録に残ります", note: true, go: "聞く" }],
             noteHint: "共有している家族にも見えます。",
-            run: (_v, note) => act("POST", path, { action: "cancel", note }),
+            run: (_v, note) =>
+              act("POST", path, { action: "cancel", note }).then((ok) => ok && showSnack(`${owner}さんに聞きました`)),
           });
         }
       );
@@ -6340,10 +6372,10 @@
             title: `「${r.service}」はいらなくなった`,
             lead: unbooked(r)
               ? "まだ予約していないので、見送りにします。連絡は要りません。"
-              : "要キャンセルにします。宿や店へのキャンセルの連絡はご自分でお願いします。",
+              : "キャンセルすることにします。宿やお店への連絡はご自分で。連絡したら「✓ キャンセルした」を押します。",
             options: [{
               value: "go",
-              label: unbooked(r) ? "見送りにする" : "要キャンセルにする",
+              label: unbooked(r) ? "見送りにする" : "キャンセルすることにする",
               desc: unbooked(r) ? "履歴の「キャンセル済み・見送り」から戻せます" : "宿やお店に連絡するまで「今日やること」に並びます",
               note: true,
             }],
@@ -6359,14 +6391,30 @@
         b.onclick = () => {
           const r = data.find((x) => x.id === b.dataset.accept);
           if (!r || !r.suggestion) return;
+          const by = r.suggestion.byName;
           const ok = confirm(
             r.suggestion.action === "confirm"
-              ? `「${r.service}」で確定します。同じ候補グループの他の候補は要キャンセルになります。よろしいですか？`
+              ? `「${r.service}」に決めます。同じ組のほかの候補は外れます。よろしいですか？`
               : unbooked(r)
-              ? `「${r.service}」を見送りにします。まだ予約していないので、連絡は要りません。よろしいですか？`
-              : `「${r.service}」を要キャンセルにします。宿や店への連絡はご自分でお願いします。よろしいですか？`,
+              ? `「${r.service}」を候補から消します。家族みんなの台帳から消え、${by}さんにも届きます。よろしいですか？`
+              : `「${r.service}」をキャンセルすることにします。お店へのキャンセルの連絡はご自分で。連絡したら「✓ お店にキャンセルした」を押してください。よろしいですか？`,
           );
-          if (ok) act("POST", `/api/reservations/${r.id}/suggest/accept`);
+          if (ok) act("POST", `/api/reservations/${r.id}/suggest/accept`, { at: r.suggestion.at });
+        }
+      );
+      document.querySelectorAll("[data-member-drop]").forEach((b) =>
+        b.onclick = () => {
+          const r = data.find((x) => x.id === b.dataset.memberDrop);
+          if (!r || !r.shared) return;
+          openSheet({
+            title: `「${r.service}」を候補から消す`,
+            lead: `家族みんなの台帳から消え、${r.shared.ownerDisplayName}さんたちに「消しました」と届きます。`,
+            options: [{ value: "go", label: "候補から消す", desc: "ひとこと書くと一緒に届き、消した記録に残ります", note: true, go: "消す" }],
+            noteHint: "共有している家族にも見えます。",
+            run: (_v, note) =>
+              act("DELETE", `/api/reservations/${r.id}`, { reason: note })
+                .then((ok) => ok && showSnack(`「${r.service}」を候補から消しました`)),
+          });
         }
       );
       document.querySelectorAll("[data-member-cancel]").forEach((b) =>
@@ -6385,7 +6433,10 @@
         }
       );
       document.querySelectorAll("[data-decline]").forEach((b) =>
-        b.onclick = () => act("DELETE", `/api/reservations/${b.dataset.decline}/suggest`)
+        b.onclick = () => {
+          const r = data.find((x) => x.id === b.dataset.decline);
+          act("DELETE", `/api/reservations/${b.dataset.decline}/suggest`, r?.suggestion ? { at: r.suggestion.at } : undefined);
+        }
       );
       document.querySelectorAll("[data-grip]").forEach((g) => {
         g.onpointerdown = gripDown;
@@ -6625,13 +6676,13 @@
         if (r.shared || !r.suggestion) continue;
         const cancel = r.suggestion.action === "cancel";
         items.push(
-          `<div class="rail-item"><div class="lb">提案</div><div class="tt"><b>${
+          `<div class="rail-item"><div class="lb">家族から</div><div class="tt"><b>${
             esc(r.suggestion.byName)
-          }さん: ${esc(r.service)} を${cancel ? "キャンセルする" : "確定する"}</b></div><div class="ds">${
+          }さん「${askWords(r.suggestion)}」</b></div><div class="ds">${esc(r.service)} · ${
             fmtDate(startMs(r))
-          } · ${r.amount ? yen(r.amount) : "金額未定"}</div><div class="btns"><button class="rowbtn act" data-accept="${r.id}">${
+          }${r.suggestion.note ? ` · ${esc(r.suggestion.note)}` : ""}</div><div class="btns"><button class="rowbtn act" data-accept="${r.id}">${
             answerLabel(r)
-          }</button><button class="rowbtn" data-decline="${r.id}">そのままにする</button></div></div>`,
+          }</button><button class="rowbtn" data-decline="${r.id}">${declineLabel(r)}</button></div></div>`,
         );
       }
       // 共有された予約も、家族に同じやることとして並べる（オーナー 2026-11-29「共有したんだから
@@ -6696,7 +6747,11 @@
             unitKey: u.key,
             deadlineMs: dl || null,
             kept: u.live.find((r) => r.status === "confirmed") || null,
-            rest: u.live.filter((r) => r.status === "candidate"),
+            rest: u.live.filter((r) =>
+              r.status === "candidate" &&
+              !u.live.some((k) => k.status === "confirmed" && !overlapsWith(k, r))
+            ),
+            mode: u.mode,
           },
           `<div class="rail-item${soon ? "" : " soft"}"><div class="lb${soon ? "" : " lamp"}">${
             dl ? `◆${fmtDate(dl)} まで` : "いつでも"
@@ -7115,20 +7170,24 @@
       const sug = !sg
         ? ""
         : r.shared
-        ? `<span class="i-flag">${sg.mine ? "" : esc(sg.byName) + "さんが"}${sgWord}を提案中</span>`
-        : `<span class="i-flag strong">${esc(sg.byName)}さんから${sgWord}の提案</span>`;
+        ? `<span class="i-flag">${sg.mine ? "" : esc(sg.byName) + "さんが"}「${askWords(sg)}」と聞いています</span>`
+        : `<span class="i-flag strong">${esc(sg.byName)}さん「${askWords(sg)}」</span>`;
       const meta = `<span class="i-st">${st}</span>${
         dlText ? `<span class="i-dl${dlCls}">${dlText}</span>` : ""
       }${dup}${sug}`;
       return { meta };
     }
     // 家族からの提案に答えるボタン。開かなくても押せるよう、カードの見出し側に出す（本人 2026-12-10）。
+    const askWords = (sg) => sg.action === "confirm" ? "これにしよう" : "キャンセルでどう？";
     function answerLabel(r) {
-      return r.suggestion.action === "confirm" ? "確定する" : unbooked(r) ? "見送りにする" : "要キャンセルにする";
+      return r.suggestion.action === "confirm" ? "これに決める" : unbooked(r) ? "候補から消す" : "キャンセルすることにする";
+    }
+    function declineLabel(r) {
+      return r.suggestion.action === "confirm" ? "まだ決めない" : unbooked(r) ? "消さない" : "キャンセルしない";
     }
     function answerBtns(r) {
       if (!r.suggestion || r.shared || viewingDemo) return "";
-      return `<span class="i-ans"><button class="rowbtn act" data-accept="${r.id}">${answerLabel(r)}</button><button class="rowbtn" data-decline="${r.id}">そのままにする</button></span>`;
+      return `<span class="i-ans"><button class="rowbtn act" data-accept="${r.id}">${answerLabel(r)}</button><button class="rowbtn" data-decline="${r.id}">${declineLabel(r)}</button></span>`;
     }
     function itemHtml(r, inAlt) {
       const now = Date.now();
@@ -7275,10 +7334,10 @@
       dropped: "いらなくなった",
       cancelled: "キャンセルした",
       restored: "候補に戻した",
-      proposed_cancel: "キャンセルを提案",
-      proposed_confirm: "確定を提案",
-      accepted: "提案を受け入れた",
-      declined: "提案を見送った",
+      proposed_cancel: "「キャンセルでどう？」と聞いた",
+      proposed_confirm: "「これにしよう」と伝えた",
+      accepted: "聞かれたとおりにした",
+      declined: "そのままにした",
       policy_set: "キャンセル規定を入れた",
       policy_checked: "キャンセル規定を確かめた",
     };
@@ -7371,25 +7430,22 @@
         const sg = r.suggestion;
         const owner = esc(r.shared.ownerDisplayName);
         const doneBtn = !viewingDemo && !unbooked(r) && (live || r.status === "to_cancel")
-          ? `<button class="rowbtn" data-member-cancel="${r.id}">✓ キャンセルした</button>`
+          ? `<button class="rowbtn" data-member-cancel="${r.id}">✓ お店にキャンセルした</button>`
+          : "";
+        const toldBtn = r.status === "candidate"
+          ? `<button class="rowbtn" data-suggest="${r.id}" data-act="confirm">これにしようと伝える</button>`
           : "";
         const suggestBox = viewingDemo ? "" : r.status === "to_cancel"
-          ? `<div class="sug-box"><span>${owner}さんが要キャンセルにしています。お店にキャンセルしたら押します。</span>${doneBtn}</div>`
-          : !live ? "" : sg
+          ? `<div class="sug-box"><span>${owner}さんがキャンセルすることにしています。お店にキャンセルしたら押します。</span>${doneBtn}</div>`
+          : !live ? "" : unbooked(r) && !sg
+          ? `<div class="sug-box"><span>まだ予約していない候補です。要らなければ消せます（家族みんなの台帳から消え、${owner}さんたちに届きます）。</span>${toldBtn}<button class="rowbtn" data-member-drop="${r.id}">候補から消す</button></div>`
+          : sg
           ? `<div class="sug-box"><span>${
             sg.mine ? "" : esc(sg.byName) + "さんが"
-          }${owner}さんに${sg.action === "cancel" ? "キャンセル" : "確定"}を提案しています${
-            sg.note ? `（${esc(sg.note)}）` : ""
-          }。</span>${
-            sg.mine ? `<button class="rowbtn" data-suggest="${r.id}" data-act="withdraw">提案を取り下げる</button>` : ""
+          }${owner}さんに「${askWords(sg)}」と聞いています${sg.note ? `（${esc(sg.note)}）` : ""}。</span>${
+            sg.mine ? `<button class="rowbtn" data-suggest="${r.id}" data-act="withdraw">聞くのをやめる</button>` : ""
           }${doneBtn}</div>`
-          : `<div class="sug-box"><span>確定は${owner}さんが決めます。${
-            doneBtn ? "お店にもうキャンセルしたら「キャンセルした」、まだなら「キャンセルを提案」。どちらも" : "「キャンセルを提案」は"
-          }${owner}さんに届きます。</span>${
-            r.status === "candidate"
-              ? `<button class="rowbtn" data-suggest="${r.id}" data-act="confirm">確定を提案</button>`
-              : ""
-          }<button class="rowbtn" data-suggest="${r.id}" data-act="cancel">キャンセルを提案</button>${doneBtn}</div>`;
+          : `<div class="sug-box"><span>決めるのは${owner}さんです。お店にもうキャンセルしたら「✓ お店にキャンセルした」、まだなら「キャンセルでどう？と聞く」。どちらも${owner}さんに届きます。</span>${toldBtn}<button class="rowbtn" data-suggest="${r.id}" data-act="cancel">キャンセルでどう？と聞く</button>${doneBtn}</div>`;
         return `<div class="resv${off}">
         <div>${
           inItem ? "" : `<div class="name"><b>${esc(r.service)}</b>${cut}</div><div class="sub">${sub}</div>`
@@ -7584,10 +7640,10 @@
           value: "drop",
           label: "いらなくなった",
           desc: spec.shared
-            ? `${spec.shared.ownerDisplayName}さんにキャンセルを提案します（理由も届きます）`
+            ? `候補から消します（家族みんなの台帳から消え、${spec.shared.ownerDisplayName}さんに届きます）`
             : "見送りにします。まだ予約していないので連絡は要りません。履歴の「キャンセル済み・見送り」から戻せます",
           note: true,
-          go: spec.shared ? "キャンセルを提案する" : "いらなくなったにする",
+          go: spec.shared ? "候補から消す" : "いらなくなったにする",
         });
         if (!spec.noSnooze) {
           later(3);
@@ -7604,11 +7660,12 @@
         hide("もう出さない", "規定が分からないままでいいとき。期限は見張れません。");
       } else if (spec.kind === "decide") {
         opts.push({ value: "compare", label: "比べて決める", desc: "金額と期限を並べて、1つを選びます" });
-        if (spec.kept && spec.rest.length) {
+        // 人数より多い組は外す数が決まっているので、候補を全部外す「このまま」は出さない（比べて選ぶ）。
+        if (spec.kept && spec.rest.length && spec.mode !== "over") {
           opts.push({
             value: "keep",
             label: `「${spec.kept.service}」のままにする`,
-            desc: "ほかの候補は「いらなくなった」にします（予約済みなら要キャンセル、まだ予約していなければ見送り。共有された予約は持ち主に提案）",
+            desc: "ほかの候補は外します（自分の予約済みはキャンセルすることに、予約していない候補は見送り。家族の予約は、予約していなければ消え、予約済みなら持ち主に聞きます）",
             note: true,
             go: "このままにする",
           });
@@ -7624,9 +7681,15 @@
         opts.push({
           value: "drop",
           label: "いらなくなった",
-          desc: r.shared ? `${r.shared.ownerDisplayName}さんにキャンセルを提案します` : "取ってある予約なので要キャンセルになります。連絡はご自分で",
+          desc: r.shared
+            ? (unbooked(r)
+              ? `候補から消します（${r.shared.ownerDisplayName}さんに届きます）`
+              : `${r.shared.ownerDisplayName}さんに「キャンセルでどう？」と聞きます`)
+            : unbooked(r)
+            ? "見送りにします。まだ予約していないので連絡は要りません"
+            : "キャンセルすることにします。お店への連絡はご自分で",
           note: true,
-          go: r.shared ? "キャンセルを提案する" : "いらなくなったにする",
+          go: r.shared ? (unbooked(r) ? "候補から消す" : "聞く") : "いらなくなったにする",
         });
         later(1);
       } else if (spec.kind === "short") {
@@ -7652,13 +7715,7 @@
           }
           if (value === "drop") {
             const rows = spec.rows || [spec.r];
-            if (rows[0].shared) {
-              for (const r of rows) {
-                await api("POST", `/api/reservations/${r.id}/suggest`, { action: "cancel", note }).catch(failed);
-              }
-              await refresh();
-              return showSnack(`${rows[0].shared.ownerDisplayName}さんにキャンセルを提案しました`);
-            }
+            if (rows[0].shared) return dropShared(rows, note);
             await dropRows(rows, note);
             return showSnack(`「${rows[0].service}」を「いらなくなった」にしました`);
           }
@@ -7666,10 +7723,7 @@
             const own = spec.rest.filter((r) => !r.shared);
             const shared = spec.rest.filter((r) => r.shared);
             await dropRows(own, note);
-            for (const r of shared) {
-              await api("POST", `/api/reservations/${r.id}/suggest`, { action: "cancel", note }).catch(failed);
-            }
-            if (shared.length) await refresh();
+            if (shared.length) await dropShared(shared, note);
             return showSnack(`「${spec.kept.service}」のままにしました`);
           }
           if (value === "compare") return openCompare(spec.unitKey);
@@ -7719,14 +7773,16 @@
       }
     }
     async function act(method, path, body) {
+      let res = null;
       try {
-        await api(method, path, body);
+        res = await api(method, path, body) ?? {};
       } catch (e) {
         // 行の操作（確定・キャンセル・復元・削除・脱退）はどれも押した直後なので、
         // 何をしようとしたかは利用者の記憶にある。理由だけを言い切りで出す。
         failed(e);
       }
       await refresh();
+      return res; // 失敗なら null。成功の知らせは、成功したときだけ出す。
     }
 
     // ---- invite / share ----
@@ -7744,8 +7800,11 @@
     }
     async function loadMembers() {
       const el = q("#inv_members");
+      const id = inviteResvId;
       try {
-        const j = await api("GET", `/api/reservations/${inviteResvId}/members`);
+        const j = await api("GET", `/api/reservations/${id}/members`);
+        // 読み込み中に別の予約の共有画面を開いたら、古い一覧は捨てる（押した先が別の予約になる）。
+        if (id !== inviteResvId) return;
         if (!j.members.length) {
           el.innerHTML = `<div class="hint" style="padding:6px 0">まだ共有している相手はいません。</div>`;
           return;
@@ -10615,12 +10674,13 @@
       // 閲覧専用では引き継がない（書き込みなのでサーバが断り、済みの印だけが付く）。
       if (legacy && !ME.viewOnly && !localStorage.getItem("plancel.adopted")) {
         try {
-          await fetch("/auth/adopt", {
+          const res = await fetch("/auth/adopt", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ token: legacy }),
           });
-          localStorage.setItem("plancel.adopted", "1");
+          // 500 など一時的な失敗では済みの印を付けない（付けると二度と引き継がれない）。
+          if (res.status < 500) localStorage.setItem("plancel.adopted", "1");
         } catch (e) {
           console.error("adopt failed (will retry next load):", e);
         }

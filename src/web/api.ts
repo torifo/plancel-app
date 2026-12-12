@@ -113,6 +113,7 @@ import {
   setMemberRole,
 } from "./sharing.ts";
 import { queueNotice } from "./notify.ts";
+import { isFinished } from "./lifecycle.ts";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -352,6 +353,64 @@ export async function handleWebApi(
       what,
       note,
     });
+
+  // Removals that leave one live entry in a candidate group make that one the choice (owner 2026-12-12).
+  const settleLast = async (ledger: string, plan: string | null, ownerUser?: WebUser) => {
+    if (plan === null) return;
+    const nowMs = Temporal.Instant.from(ids.nowIso()).epochMilliseconds;
+    const live = (await listReservations(kv, ledger)).filter((x) =>
+      x.plan === plan && (x.status === "candidate" || x.status === "confirmed") &&
+      !isFinished(x, nowMs)
+    );
+    if (live.length !== 1 || live[0]!.status !== "candidate") return;
+    const done = await confirmReservationWithEffects(kv, ledger, live[0]!.id, ids, actor).catch(
+      () => null,
+    );
+    if (done === null) return;
+    await logIt(ledger, live[0]!.id, "confirmed", "残りが1つになったので決定");
+    mutated(live[0]!.id, ownerUser);
+  };
+  const othersOn = async (ownerUser: WebUser, resvId: string) =>
+    [
+      ...new Set([
+        ownerUser.id,
+        ...(await listMembers(kv, ownerUser.id, resvId)).map((m) => m.userId),
+      ]),
+    ]
+      .filter((u) => u !== user?.id);
+  const tell = async (to: string[], r: WebReservation, did: string, reason: string | null) => {
+    const by = user === null ? "不明" : displayLabel(user);
+    const z = toInstantOrNull(r.startsAt)?.toZonedDateTimeISO("Asia/Tokyo");
+    const day = z ? `（${z.month}/${z.day}）` : ""; // the family's day, not the UTC one
+    const text = `${by} さんが「${r.service}」${day}${did}${reason ? `（${reason}）` : ""}`;
+    for (const u of to) await queueNotice(kv, u, ids.newId(), text);
+  };
+  // An idea nobody booked leaves the family's ledger at once; the others are told who removed it and why.
+  const removeIdea = async (
+    ledger: string,
+    ownerUser: WebUser,
+    r: WebReservation,
+    reason: string | null,
+  ) => {
+    const others = await othersOn(ownerUser, r.id);
+    if (!(await deleteReservation(kv, ledger, r.id))) return false;
+    await recordGone(kv, others, {
+      resvId: r.id,
+      service: r.service,
+      startsAt: r.startsAt,
+      trip: r.trip,
+      at: ids.nowIso(),
+      byName: user === null ? "不明" : displayLabel(user),
+      reason,
+    });
+    await cleanupReservationShares(kv, ownerUser.id, r.id);
+    await tell(others, r, "を候補から消しました", reason);
+    mutated(r.id, ownerUser);
+    await settleLast(ledger, r.plan, ownerUser);
+    return true;
+  };
+  const isIdea = (r: WebReservation) =>
+    r.booked === false && (r.status === "candidate" || r.status === "confirmed");
 
   const url = new URL(req.url);
   const parts = url.pathname.split("/").filter(Boolean); // ["api","reservations",id?,action?,sub?]
@@ -646,6 +705,7 @@ export async function handleWebApi(
     if (r) {
       const logged = await logIt(token, id, "cancelled");
       mutated(r.id);
+      await settleLast(token, r.plan);
       return json({ reservation: logged ?? r });
     }
     // Any invited member records a cancellation they already made, and everyone else is told (owner 2026-12-10).
@@ -664,15 +724,8 @@ export async function handleWebApi(
     if (done === null) return json({ error: "not found" }, 404);
     const logged = await logIt(grant.ledger, id, "cancelled");
     mutated(id, grant.ownerUser);
-    const day = cur.startsAt.slice(0, 10).replaceAll("-", "/");
-    const text = `${displayLabel(user!)} さんが「${cur.service}」（${day}）をキャンセルしました`;
-    const told = [
-      grant.ownerUser.id,
-      ...(await listMembers(kv, grant.ownerUser.id, id)).map((m) => m.userId),
-    ];
-    for (const to of new Set(told)) {
-      if (to !== user!.id) await queueNotice(kv, to, ids.newId(), text);
-    }
+    await tell(await othersOn(grant.ownerUser, id), cur, "をキャンセルしました", null);
+    await settleLast(grant.ledger, cur.plan, grant.ownerUser);
     return json({ reservation: logged ?? done });
   }
   // Merge: POST /api/reservations/:id/merge {from} — :id is kept, `from` is
@@ -734,12 +787,18 @@ export async function handleWebApi(
       const affected = await markLost(kv, token, [id], ids, actor);
       await logIt(token, id, "dropped", reason);
       mutated(id);
+      await settleLast(token, own.plan);
       return json({ reservation: await getReservation(kv, token, id), affected });
     }
     const share = user === null ? null : await findShare(kv, user.id, id);
     const ownerUser = share === null ? null : await getUser(kv, share.ownerUserId);
     if (share === null || ownerUser === null || user === null) {
       return json({ error: "not found" }, 404);
+    }
+    const theirs = await getReservation(kv, ownerUser.ledgerId, id);
+    if (theirs !== null && isIdea(theirs)) {
+      await removeIdea(ownerUser.ledgerId, ownerUser, theirs, reason);
+      return json({ removed: true, owner: displayLabel(ownerUser) });
     }
     const r = await setSuggestion(kv, ownerUser.ledgerId, id, {
       action: "cancel",
@@ -762,6 +821,17 @@ export async function handleWebApi(
   //   POST   /:id/suggest/accept    the owner does what was proposed
   // A proposal changes nothing by itself; the cron sweep tells the owner.
   if (action === "suggest") {
+    // The owner answers the proposal they saw: one swapped in meanwhile must not be carried out instead.
+    const proposalChanged = async (r: WebReservation) => {
+      const want =
+        z.object({ at: z.string().optional() }).catch({}).parse((await readJson(req)) ?? {}).at;
+      return want !== undefined && r.suggestion?.at !== want;
+    };
+    const proposalChangedReply = () =>
+      json({
+        error: "invalid",
+        message: "提案が変わりました。もう一度読み込んでから答えてください",
+      }, 409);
     if (sub === "accept" && req.method === "POST") {
       const cur = await getReservation(kv, token, id);
       if (cur === null) return await memberGate(kv, user, id, "owner");
@@ -769,13 +839,19 @@ export async function handleWebApi(
       if (cur.suggestion == null) {
         return json({ error: "invalid", message: "提案はありません" }, 400);
       }
-      const proposal = `${cur.suggestion.byName}さんの${
-        cur.suggestion.action === "cancel" ? "キャンセル" : "確定"
-      }の提案${cur.suggestion.note ? `（${cur.suggestion.note}）` : ""}`;
+      if (await proposalChanged(cur)) return proposalChangedReply();
+      const proposal = `${cur.suggestion.byName}さん「${
+        cur.suggestion.action === "cancel" ? "キャンセルでどう？" : "これにしよう"
+      }」${cur.suggestion.note ? `（${cur.suggestion.note}）` : ""}`;
+      if (cur.suggestion.action === "cancel" && isIdea(cur) && owner !== null) {
+        await removeIdea(token, owner, cur, proposal);
+        return json({ removed: true });
+      }
       if (cur.suggestion.action === "cancel") {
         const affected = await markLost(kv, token, [id], ids, actor);
         await logIt(token, id, "accepted", proposal);
         mutated(id);
+        await settleLast(token, cur.plan);
         return json({ reservation: await getReservation(kv, token, id), affected });
       }
       let outcome;
@@ -794,6 +870,7 @@ export async function handleWebApi(
     const own = await getReservation(kv, token, id);
     if (req.method === "DELETE") {
       if (own !== null) {
+        if (await proposalChanged(own)) return proposalChangedReply();
         const was = own.suggestion;
         const r = await setSuggestion(kv, token, id, null);
         if (was != null) {
@@ -874,6 +951,8 @@ export async function handleWebApi(
       need: "confirm" | "cancel";
       /** True once a proposal was left on it for the owner. */
       suggested?: boolean;
+      /** True when it was an idea nobody booked, and so was removed at once. */
+      removed?: boolean;
     }[] = [];
     // Everything named must be visible to the caller before anything is written.
     const mine = new Map<string, WebReservation>();
@@ -920,6 +999,13 @@ export async function handleWebApi(
         const share = await findShare(kv, user.id, n.id);
         const ownerUser = share === null ? null : await getUser(kv, share.ownerUserId);
         if (ownerUser === null) continue;
+        const theirs = n.need === "cancel"
+          ? await getReservation(kv, ownerUser.ledgerId, n.id)
+          : null;
+        if (theirs !== null && isIdea(theirs)) {
+          n.removed = await removeIdea(ownerUser.ledgerId, ownerUser, theirs, null);
+          continue;
+        }
         const done = await setSuggestion(kv, ownerUser.ledgerId, n.id, {
           action: n.need,
           byUserId: user.id,
@@ -1069,9 +1155,24 @@ export async function handleWebApi(
         }
         if (owner !== null) await cleanupReservationShares(kv, owner.id, id);
         mutated(id);
+        if (before !== null) await settleLast(token, before.plan);
         return json({ ok: true });
       }
-      return await memberGate(kv, user, id, "owner");
+      // A member may remove an idea nobody booked; a booked one is called off with the place instead.
+      const grant = await memberGate(kv, user, id, "member");
+      if (grant instanceof Response) return grant;
+      const cur = await getReservation(kv, grant.ledger, id);
+      if (cur === null) return json({ error: "not found" }, 404);
+      if (!isIdea(cur)) {
+        return json({
+          error: "forbidden",
+          reason: "booked",
+          message:
+            "予約してあるものは消せません。お店にキャンセルしたら「キャンセルした」を押してください",
+        }, 403);
+      }
+      await removeIdea(grant.ledger, grant.ownerUser, cur, reason);
+      return json({ ok: true });
     }
   }
 

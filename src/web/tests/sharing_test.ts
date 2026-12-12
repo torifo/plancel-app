@@ -332,6 +332,76 @@ Deno.test("a member cannot mark an unbooked idea cancelled: that stays a proposa
   });
 });
 
+Deno.test("a member removes an unbooked idea; the last one left in its group is settled", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const owner = await getOrCreateUserByEmail(kv, "o@x.jp", ids);
+    const member = await getOrCreateUserByEmail(kv, "m@x.jp", ids);
+    const mk = async (service: string, booked: boolean) =>
+      (await (await asUser(kv, ids, owner, "POST", BASE, {
+        service,
+        startsAt: "2026-12-19T06:00:00+09:00",
+        policy: "unknown",
+        plan: "駐車場",
+        booked,
+      })).json()).reservation.id as string;
+    const idea = await mk("案の駐車場", false);
+    const held = await mk("取った駐車場", true);
+    for (const rid of [idea, held]) {
+      await asUser(kv, ids, owner, "POST", `${BASE}/${rid}/members`, {
+        q: "m@x.jp",
+        role: "viewer",
+      });
+    }
+    assertEquals((await asUser(kv, ids, member, "DELETE", `${BASE}/${held}`)).status, 403);
+    const res = await asUser(kv, ids, member, "DELETE", `${BASE}/${idea}`, {
+      reason: "P2 があるので",
+    });
+    assertEquals(res.status, 200);
+    const mine = await (await asUser(kv, ids, owner, "GET", BASE)).json();
+    assertEquals(mine.reservations.map((r: { id: string }) => r.id), [held]);
+    assertEquals(mine.reservations[0].status, "confirmed");
+    assertEquals([mine.gone[0].service, mine.gone[0].reason], ["案の駐車場", "P2 があるので"]);
+    const told = await Array.fromAsync(kv.list<string>({ prefix: ["web_notice", owner.id] }));
+    assertStringIncludes(told[0]!.value, "候補から消しました");
+    assertStringIncludes(told[0]!.value, "（12/19）"); // the family's day, not the UTC 12/18
+  });
+});
+
+Deno.test("choosing one over a shared idea removes the idea; a booked one is asked about", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const owner = await getOrCreateUserByEmail(kv, "o@x.jp", ids);
+    const member = await getOrCreateUserByEmail(kv, "m@x.jp", ids);
+    const mk = async (u: WebUser, service: string, booked: boolean) =>
+      (await (await asUser(kv, ids, u, "POST", BASE, {
+        service,
+        startsAt: "2026-08-01T19:00:00+09:00",
+        policy: "unknown",
+        booked,
+      })).json()).reservation.id as string;
+    const idea = await mk(owner, "母の案", false);
+    const held = await mk(owner, "母の取った宿", true);
+    for (const rid of [idea, held]) {
+      await asUser(kv, ids, owner, "POST", `${BASE}/${rid}/members`, {
+        q: "m@x.jp",
+        role: "viewer",
+      });
+    }
+    const mine = await mk(member, "自分の宿", true);
+    const res = await (await asUser(kv, ids, member, "POST", `${BASE}/${mine}/choose`, {
+      over: [idea, held],
+    }))
+      .json();
+    assertEquals(
+      res.needsOwner.map((
+        n: { id: string; removed?: boolean; suggested?: boolean },
+      ) => [n.id, n.removed ?? false, n.suggested ?? false]),
+      [[idea, true, false], [held, false, true]],
+    );
+  });
+});
+
 Deno.test("role defaults to viewer, and a pre-role membership row reads as viewer", async () => {
   await withKv(async (kv) => {
     const ids = makeAuthIds();

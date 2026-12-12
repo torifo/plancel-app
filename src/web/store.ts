@@ -589,55 +589,62 @@ export async function patchReservation(
   actor: WebActor = null,
   checker: string | null = null,
 ): Promise<WebReservation | null> {
-  const cur = await getReservation(kv, token, id);
-  if (cur === null) return null;
-  if (
-    cur.status === "confirmed" &&
-    patch.plan !== undefined &&
-    patch.plan !== cur.plan
-  ) {
-    throw new WebTransitionError(
-      "patch_plan",
-      cur.status,
-      "cannot move a confirmed reservation to another plan",
+  // Checked write: two family members saving different fields at once must not undo each other.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const e = await kv.get<WebReservation>(key(token, id));
+    if (e.value === null) return null;
+    const parsed = webReservationSchema.safeParse(e.value);
+    const cur = parsed.success ? parsed.data : e.value;
+    if (
+      cur.status === "confirmed" &&
+      patch.plan !== undefined &&
+      patch.plan !== cur.plan
+    ) {
+      throw new WebTransitionError(
+        "patch_plan",
+        cur.status,
+        "cannot move a confirmed reservation to another plan",
+      );
+    }
+    // Explicit per-field merge: under exactOptionalPropertyTypes a blanket
+    // `...patch` spread could assign `undefined` to required fields.
+    const next: WebReservation = {
+      ...cur,
+      ...(patch.plan !== undefined ? { plan: patch.plan } : {}),
+      ...(patch.service !== undefined ? { service: patch.service } : {}),
+      ...(patch.startsAt !== undefined
+        ? { startsAt: normalizeRequiredInstant(patch.startsAt) }
+        : {}),
+      ...(patch.endsAt !== undefined ? { endsAt: normalizeInstant(patch.endsAt) } : {}),
+      ...(patch.amount !== undefined ? { amount: patch.amount } : {}),
+      ...(patch.location !== undefined ? { location: patch.location } : {}),
+      ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
+      ...(patch.timeTentative !== undefined ? { timeTentative: patch.timeTentative } : {}),
+      ...(patch.trip !== undefined ? { trip: patch.trip } : {}),
+      ...(patch.booked !== undefined ? { booked: patch.booked } : {}),
+      ...(patch.kind !== undefined ? { kind: patch.kind } : {}),
+      ...(patch.from !== undefined ? { from: patch.from } : {}),
+      ...(patch.to !== undefined ? { to: patch.to } : {}),
+      ...(patch.bookedBy !== undefined ? { bookedBy: patch.bookedBy } : {}),
+      ...(patch.policy !== undefined ? { policy: patch.policy } : {}),
+      ...(patch.rank !== undefined ? { rank: patch.rank } : {}),
+      ...(patch.people !== undefined ? { people: patch.people } : {}),
+      ...(patch.ref !== undefined ? { ref: patch.ref } : {}),
+      ...(patch.fare !== undefined ? { fare: findFare(patch.fare)?.label ?? patch.fare } : {}),
+      ...(patch.opensAt !== undefined ? { opensAt: normalizeInstant(patch.opensAt) } : {}),
+      updated_at: ids.nowIso(),
+      updated_by: actor,
+    };
+    next.policyFrom = nextPolicyFrom(
+      cur,
+      next.policy,
+      { policyFrom: patch.policyFrom, policyChecked: patch.policyChecked },
+      next.updated_at,
+      checker,
     );
+    if ((await kv.atomic().check(e).set(key(token, id), next).commit()).ok) return next;
   }
-  // Explicit per-field merge: under exactOptionalPropertyTypes a blanket
-  // `...patch` spread could assign `undefined` to required fields.
-  const next: WebReservation = {
-    ...cur,
-    ...(patch.plan !== undefined ? { plan: patch.plan } : {}),
-    ...(patch.service !== undefined ? { service: patch.service } : {}),
-    ...(patch.startsAt !== undefined ? { startsAt: normalizeRequiredInstant(patch.startsAt) } : {}),
-    ...(patch.endsAt !== undefined ? { endsAt: normalizeInstant(patch.endsAt) } : {}),
-    ...(patch.amount !== undefined ? { amount: patch.amount } : {}),
-    ...(patch.location !== undefined ? { location: patch.location } : {}),
-    ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
-    ...(patch.timeTentative !== undefined ? { timeTentative: patch.timeTentative } : {}),
-    ...(patch.trip !== undefined ? { trip: patch.trip } : {}),
-    ...(patch.booked !== undefined ? { booked: patch.booked } : {}),
-    ...(patch.kind !== undefined ? { kind: patch.kind } : {}),
-    ...(patch.from !== undefined ? { from: patch.from } : {}),
-    ...(patch.to !== undefined ? { to: patch.to } : {}),
-    ...(patch.bookedBy !== undefined ? { bookedBy: patch.bookedBy } : {}),
-    ...(patch.policy !== undefined ? { policy: patch.policy } : {}),
-    ...(patch.rank !== undefined ? { rank: patch.rank } : {}),
-    ...(patch.people !== undefined ? { people: patch.people } : {}),
-    ...(patch.ref !== undefined ? { ref: patch.ref } : {}),
-    ...(patch.fare !== undefined ? { fare: findFare(patch.fare)?.label ?? patch.fare } : {}),
-    ...(patch.opensAt !== undefined ? { opensAt: normalizeInstant(patch.opensAt) } : {}),
-    updated_at: ids.nowIso(),
-    updated_by: actor,
-  };
-  next.policyFrom = nextPolicyFrom(
-    cur,
-    next.policy,
-    { policyFrom: patch.policyFrom, policyChecked: patch.policyChecked },
-    next.updated_at,
-    checker,
-  );
-  await put(kv, token, next);
-  return next;
+  return null;
 }
 
 export async function confirmReservation(
@@ -891,14 +898,19 @@ export async function appendLog(
   id: string,
   entry: Omit<WebLogEntry, "note"> & { note?: string | null },
 ): Promise<WebReservation | null> {
-  const cur = await getReservation(kv, token, id);
-  if (cur === null) return null;
-  const next: WebReservation = {
-    ...cur,
-    log: [...(cur.log ?? []), { ...entry, note: entry.note ?? null }].slice(-LOG_MAX),
-  };
-  await put(kv, token, next);
-  return next;
+  // Checked write: a plain read-then-put here wrote back a stale record over a change made in between.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const e = await kv.get<WebReservation>(key(token, id));
+    const parsed = webReservationSchema.safeParse(e.value);
+    if (!parsed.success) return null;
+    const cur = parsed.data;
+    const next: WebReservation = {
+      ...cur,
+      log: [...(cur.log ?? []), { ...entry, note: entry.note ?? null }].slice(-LOG_MAX),
+    };
+    if ((await kv.atomic().check(e).set(key(token, id), next).commit()).ok) return next;
+  }
+  return null;
 }
 
 export async function setSuggestion(
@@ -973,6 +985,7 @@ export async function mergeReservations(
     people: take("people"),
     ref: take("ref"),
     fare: take("fare"),
+    opensAt: take("opensAt"),
     updated_at: ids.nowIso(),
     updated_by: actor,
   };

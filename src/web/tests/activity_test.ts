@@ -42,7 +42,7 @@ type Row = {
   status: string;
   bookedBy: string | null;
   log: { byName: string; what: string; note: string | null }[];
-  suggestion: { action: string; note: string | null } | null;
+  suggestion: { action: string; note: string | null; at: string } | null;
   shared?: unknown;
 };
 
@@ -87,28 +87,44 @@ Deno.test("log: who registered and who booked; the booker fills 予約した人 
   });
 });
 
-Deno.test("log: いらなくなった keeps the reason — the owner's drop, the member's proposal", async () => {
+Deno.test("log: a member's いらなくなった removes an unbooked idea and leaves who and why", async () => {
   await withKv(async (kv) => {
     const ids = makeAuthIds();
     const { owner, member, id } = await family(kv, ids, "viewer");
+    const res = await call(kv, ids, member, "POST", `/api/reservations/${id}/drop`, {
+      reason: "バスで行けるので不要",
+    });
+    assertEquals(res.body.removed, true);
+    const after = await rows(kv, ids, owner);
+    assertEquals(after.reservations.some((x) => x.id === id), false);
+    assertEquals([after.gone[0]?.byName, after.gone[0]?.reason], ["父", "バスで行けるので不要"]);
+  });
+});
+
+Deno.test("log: a booked one is asked about, and accepting turns it to_cancel with the request kept", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const { owner, member, id } = await family(kv, ids, "viewer");
+    await call(kv, ids, owner, "PATCH", `/api/reservations/${id}`, { booked: true });
     const proposed = await call(kv, ids, member, "POST", `/api/reservations/${id}/drop`, {
       reason: "バスで行けるので不要",
     });
     assertEquals(proposed.body.suggested, true);
     let r = (await rows(kv, ids, owner)).reservations.find((x) => x.id === id)!;
-    assertEquals(r.suggestion?.note, "バスで行けるので不要");
-    assertEquals([r.log.at(-1)?.byName, r.log.at(-1)?.what, r.log.at(-1)?.note], [
-      "父",
-      "proposed_cancel",
-      "バスで行けるので不要",
-    ]);
-
-    await call(kv, ids, owner, "POST", `/api/reservations/${id}/suggest/accept`);
+    assertEquals([r.log.at(-1)?.byName, r.log.at(-1)?.what], ["父", "proposed_cancel"]);
+    const stale = await call(kv, ids, owner, "POST", `/api/reservations/${id}/suggest/accept`, {
+      at: "x",
+    });
+    assertEquals(stale.status, 409);
+    await call(kv, ids, owner, "POST", `/api/reservations/${id}/suggest/accept`, {
+      at: r.suggestion!.at,
+    });
     r = (await rows(kv, ids, owner)).reservations.find((x) => x.id === id)!;
-    // Not booked yet, so dropping it is 見送り (cancelled) — nothing to call about.
-    assertEquals(r.status, "cancelled");
-    assertEquals(r.log.at(-1)?.what, "accepted");
-    assertEquals(r.log.at(-1)?.note, "父さんのキャンセルの提案（バスで行けるので不要）");
+    assertEquals(r.status, "to_cancel");
+    assertEquals([r.log.at(-1)?.what, r.log.at(-1)?.note], [
+      "accepted",
+      "父さん「キャンセルでどう？」（バスで行けるので不要）",
+    ]);
   });
 });
 
