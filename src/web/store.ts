@@ -872,14 +872,24 @@ export async function cancelReservation(
   }));
 }
 
+/** What a family member asked, the ask first and then who (owner 2026-12-13: 「キャンセルでどう？ by 母」). */
+export const askedBy = (action: "cancel" | "confirm", byName: string) =>
+  `${action === "cancel" ? "キャンセルでどう？" : "これにしよう"} by ${byName}`;
+
 const OLD_PROPOSAL_NOTE = /^(.+)さんの(キャンセル|確定)の提案$/;
-/** Once (owner 2026-12-12): a log note left as 「〜さんのキャンセルの提案」 reads as the family says it now. Returns how many reservations changed. */
+const NAME_FIRST_NOTE = /^(.+)さん「(キャンセルでどう？|これにしよう)」(・.*)?$/s;
+/** Once per wording change: log notes in an older wording read as the family says it now. Returns how many reservations changed. */
 export async function rewordOldProposalNotes(kv: Deno.Kv): Promise<number> {
   const reword = (note: string | null) => {
-    const m = note === null ? null : OLD_PROPOSAL_NOTE.exec(note);
-    return m === null
-      ? note
-      : `${m[1]}さん「${m[2] === "キャンセル" ? "キャンセルでどう？" : "これにしよう"}」`;
+    if (note === null) return note;
+    const old = OLD_PROPOSAL_NOTE.exec(note);
+    if (old !== null) return askedBy(old[2] === "キャンセル" ? "cancel" : "confirm", old[1]!);
+    const named = NAME_FIRST_NOTE.exec(note);
+    if (named !== null) {
+      return askedBy(named[2] === "キャンセルでどう？" ? "cancel" : "confirm", named[1]!) +
+        (named[3] ?? "");
+    }
+    return note;
   };
   let n = 0;
   for await (const e of kv.list<WebReservation>({ prefix: [NS] })) {

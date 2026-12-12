@@ -55,6 +55,7 @@ import {
 import {
   type AffectedReservation,
   appendLog,
+  askedBy,
   cancelReservation,
   confirmReservationWithEffects,
   createReservationWithEffects,
@@ -900,9 +901,9 @@ export async function handleWebApi(
         return json({ error: "invalid", message: "聞かれていることはありません" }, 400);
       }
       if (await proposalChanged(cur)) return proposalChangedReply();
-      const proposal = `${cur.suggestion.byName}さん「${
-        cur.suggestion.action === "cancel" ? "キャンセルでどう？" : "これにしよう"
-      }」${cur.suggestion.note ? `・${cur.suggestion.note}` : ""}`; // 記録では（）に入るので、かっこを重ねない
+      const proposal = `${askedBy(cur.suggestion.action, cur.suggestion.byName)}${
+        cur.suggestion.note ? `・${cur.suggestion.note}` : ""
+      }`; // 記録では（）に入るので、かっこを重ねない
       if (cur.suggestion.action === "cancel" && isIdea(cur) && owner !== null) {
         await removeIdea(token, owner, cur, proposal);
         return json({ removed: true });
@@ -939,9 +940,7 @@ export async function handleWebApi(
             token,
             id,
             "declined",
-            `${was.byName}さん「${
-              was.action === "cancel" ? "キャンセルでどう？" : "これにしよう"
-            }」`,
+            askedBy(was.action, was.byName),
           );
         }
         mutated(id);

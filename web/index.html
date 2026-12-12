@@ -2802,6 +2802,10 @@
       max-width: 100%;
       overflow-wrap: anywhere;
     }
+    /* 「キャンセルでどう？ by 母」の名前の側は、途中で折り返さない */
+    .by {
+      white-space: nowrap;
+    }
     .i-ans {
       display: flex;
       flex-wrap: wrap;
@@ -6758,9 +6762,7 @@
         if (r.shared || !r.suggestion) continue;
         const cancel = r.suggestion.action === "cancel";
         items.push(
-          `<div class="rail-item"><div class="lb">家族から</div><div class="tt"><b>${
-            esc(r.suggestion.byName)
-          }さん「${askWords(r.suggestion)}」</b></div><div class="ds">${esc(r.service)} · ${
+          `<div class="rail-item"><div class="lb">家族から</div><div class="tt"><b>${askBy(r.suggestion)}</b></div><div class="ds">${esc(r.service)} · ${
             fmtDate(startMs(r))
           }${r.suggestion.note ? ` · ${esc(r.suggestion.note)}` : ""}</div><div class="btns"><button class="rowbtn act" data-accept="${r.id}">${
             answerLabel(r)
@@ -7277,8 +7279,8 @@
       const sug = !sg
         ? ""
         : r.shared
-        ? `<span class="i-flag">${sg.mine ? "" : esc(sg.byName) + "さんが"}「${askWords(sg)}」と${sg.action === "confirm" ? "伝えています" : "聞いています"}</span>`
-        : `<span class="i-flag strong">${esc(sg.byName)}さん「${askWords(sg)}」</span>`;
+        ? `<span class="i-flag">${sg.mine ? `${askWords(sg)} by 自分` : askBy(sg)}</span>`
+        : `<span class="i-flag strong">${askBy(sg)}</span>`;
       const meta = `<span class="i-st">${st}</span>${
         dlText ? `<span class="i-dl${dlCls}">${dlText}</span>` : ""
       }${dup}${sug}`;
@@ -7286,6 +7288,8 @@
     }
     // 家族からの提案に答えるボタン。開かなくても押せるよう、カードの見出し側に出す（本人 2026-12-10）。
     const askWords = (sg) => sg.action === "confirm" ? "これにしよう" : "キャンセルでどう？";
+    // 札は聞いていることを先に、誰からかをあとに（本人 2026-12-13「キャンセルでどう？ by 〇〇」）
+    const askBy = (sg) => `${askWords(sg)} <span class="by">by ${esc(sg.byName)}</span>`;
     function answerLabel(r) {
       // <wbr> は狭い幅で折り返してよい切れ目（語の途中で切らない。.i-ans の word-break と組）
       return r.suggestion.action === "confirm" ? "これに<wbr>決める" : ideaOnly(r) ? "候補から<wbr>消す" : unbooked(r) ? "見送りに<wbr>する" : "キャンセル<wbr>することにする";

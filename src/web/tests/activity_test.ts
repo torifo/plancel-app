@@ -151,7 +151,7 @@ Deno.test("log: a booked one is asked about, and accepting turns it to_cancel wi
     assertEquals(r.status, "to_cancel");
     assertEquals([r.log.at(-1)?.what, r.log.at(-1)?.note], [
       "accepted",
-      "父さん「キャンセルでどう？」・バスで行けるので不要",
+      "キャンセルでどう？ by 父・バスで行けるので不要",
     ]);
   });
 });
@@ -244,8 +244,21 @@ Deno.test("log: an old 「〜さんのキャンセルの提案」 note is reword
     });
     assertEquals(await rewordOldProposalNotes(kv), 1);
     const r = await getReservation(kv, owner.ledgerId, id);
-    assertEquals(r?.log?.at(-1)?.note, "@tomosaburoさん「キャンセルでどう？」");
+    assertEquals(r?.log?.at(-1)?.note, "キャンセルでどう？ by @tomosaburo");
     assertEquals(await rewordOldProposalNotes(kv), 0);
+    // The 2026-12-12 wording (name first) is turned around too, keeping what came after it.
+    await appendLog(kv, owner.ledgerId, id, {
+      at: "2026-12-12T09:00:00Z",
+      by: owner.id,
+      byName: "母",
+      what: "accepted",
+      note: "父さん「これにしよう」・安いので",
+    });
+    assertEquals(await rewordOldProposalNotes(kv), 1);
+    assertEquals(
+      (await getReservation(kv, owner.ledgerId, id))?.log?.at(-1)?.note,
+      "これにしよう by 父・安いので",
+    );
   });
 });
 

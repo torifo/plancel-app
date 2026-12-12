@@ -114,7 +114,7 @@ if (import.meta.main) {
   const isReleaseCanary = releaseCanaryGate(store.kv, () => clock.now().epochMilliseconds);
   // 一度だけ（本人 2026-12-12）: 古い言い方のまま残った記録のメモを今の言い方に直す。起動を止めない。
   try {
-    const mark = ["migrations", "proposal-notes-2026-12-12"];
+    const mark = ["migrations", "proposal-notes-2026-12-13"]; // 12-12 は「〜さん「…」」へ、12-13 は「… by 〜」へ
     if ((await store.kv.get(mark)).value === null) {
       const n = await rewordOldProposalNotes(store.kv);
       await store.kv.set(mark, { at: clock.now().toString(), n });
