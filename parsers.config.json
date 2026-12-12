@@ -1,4 +1,11 @@
 {
-  "text": ["groq-llama", "gemini-flash"],
-  "image": ["gemini-flash"]
+  "text": [
+    "groq-llama",
+    "gemini-flash",
+    "gemini-lite"
+  ],
+  "image": [
+    "gemini-flash",
+    "gemini-lite"
+  ]
 }

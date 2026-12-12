@@ -444,3 +444,14 @@ Deno.test("rules floor: a text naming no day gives the floor nothing, so the job
   assertEquals(job.status, "failed");
   assertEquals(job.attempts.map((a) => a.parser), ["p1"]);
 });
+
+Deno.test("chain: the shipped config names only parsers that exist, photos falling back to Gemini Lite", async () => {
+  const { REAL_CHAIN_CONFIG, realParsers } = await import("../real.ts");
+  const { loadParserChainConfig } = await import("../config.ts");
+  assertEquals(await loadParserChainConfig(), REAL_CHAIN_CONFIG);
+  const names = realParsers().map((p) => p.name);
+  for (const n of [...REAL_CHAIN_CONFIG.text, ...REAL_CHAIN_CONFIG.image]) {
+    assertEquals(names.includes(n), true, n);
+  }
+  assertEquals(REAL_CHAIN_CONFIG.image, ["gemini-flash", "gemini-lite"]);
+});

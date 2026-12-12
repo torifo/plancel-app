@@ -16,12 +16,17 @@ import type { Clock } from "../core/clock/mod.ts";
 import type { Parser } from "./types.ts";
 import type { ParserChainConfig } from "./config.ts";
 import { GroqParser, type GroqParserOptions } from "./groq.ts";
-import { GeminiParser, type GeminiParserOptions } from "./gemini.ts";
+import {
+  GEMINI_LITE_MODEL,
+  GEMINI_LITE_PARSER_NAME,
+  GeminiParser,
+  type GeminiParserOptions,
+} from "./gemini.ts";
 
 /** The intended production contents of parsers.config.json (SDD §5). */
 export const REAL_CHAIN_CONFIG: ParserChainConfig = {
-  text: ["groq-llama", "gemini-flash"],
-  image: ["gemini-flash"],
+  text: ["groq-llama", "gemini-flash", "gemini-lite"],
+  image: ["gemini-flash", "gemini-lite"],
 };
 
 export interface RealParsersOptions {
@@ -38,5 +43,12 @@ export function realParsers(options: RealParsersOptions = {}): Parser[] {
   const clock = options.clock;
   const groq = { ...(clock !== undefined ? { clock } : {}), ...options.groq };
   const gemini = { ...(clock !== undefined ? { clock } : {}), ...options.gemini };
-  return [GroqParser(groq), GeminiParser(gemini)];
+  // Flash took 23–50s a photo on 2026-12-12 and timed out; Lite keeps the import working when it does.
+  const lite = {
+    ...gemini,
+    model: GEMINI_LITE_MODEL,
+    name: GEMINI_LITE_PARSER_NAME,
+    timeoutMs: 20_000,
+  };
+  return [GroqParser(groq), GeminiParser(gemini), GeminiParser(lite)];
 }

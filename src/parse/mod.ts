@@ -29,7 +29,12 @@ export {
 } from "./llm.ts";
 export { GROQ_DEFAULT_MODEL, GROQ_PARSER_NAME, GroqParser } from "./groq.ts";
 export type { GroqParserOptions } from "./groq.ts";
-export { GEMINI_DEFAULT_MODEL, GEMINI_PARSER_NAME, GeminiParser } from "./gemini.ts";
+export {
+  GEMINI_DEFAULT_MODEL,
+  GEMINI_LITE_MODEL,
+  GEMINI_PARSER_NAME,
+  GeminiParser,
+} from "./gemini.ts";
 export type { GeminiParserOptions } from "./gemini.ts";
 export { REAL_CHAIN_CONFIG, realParsers } from "./real.ts";
 export type { RealParsersOptions } from "./real.ts";

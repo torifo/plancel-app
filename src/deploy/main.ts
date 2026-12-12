@@ -48,6 +48,7 @@ import { logger } from "../lib/log.ts";
 import { healthzBody } from "../lib/build.ts";
 import {
   GEMINI_DEFAULT_MODEL,
+  GEMINI_LITE_MODEL,
   GROQ_DEFAULT_MODEL,
   loadParserChainConfig,
   realParsers,
@@ -139,6 +140,7 @@ if (import.meta.main) {
     image: chainConfig.image,
     groqModel: GROQ_DEFAULT_MODEL,
     geminiModel: GEMINI_DEFAULT_MODEL,
+    geminiFallbackModel: GEMINI_LITE_MODEL,
     groqKey: env.get("GROQ_API_KEY") !== undefined,
     geminiKey: env.get("GEMINI_API_KEY") !== undefined,
   });

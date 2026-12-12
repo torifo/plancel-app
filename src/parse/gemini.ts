@@ -19,7 +19,6 @@ import {
   parserError,
   postRetryingOn5xx,
   PROVIDER_RETRY_DELAY_MS,
-  PROVIDER_TIMEOUT_MS,
   reservationPromptForClock,
   resolveApiKey,
 } from "./llm.ts";
@@ -32,6 +31,11 @@ export const GEMINI_PARSER_NAME = "gemini-flash";
 // gemini-3.5-flash at cutover) so the next rotation doesn't break us.
 export const GEMINI_DEFAULT_MODEL = "gemini-flash-latest";
 const GEMINI_DEFAULT_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta";
+// gemini-3.8-flash takes ~30–36s per booking (measured 2026-12-12); at 12s every photo import timed out.
+export const GEMINI_TIMEOUT_MS = 40_000;
+// Flash-Lite answers in 1–2s but misread a mixed まで/から policy 2 times in 3: the fallback, not the first choice.
+export const GEMINI_LITE_MODEL = "gemini-flash-lite-latest";
+export const GEMINI_LITE_PARSER_NAME = "gemini-lite";
 const GEMINI_API_KEY_ENV = "GEMINI_API_KEY";
 
 export interface GeminiParserOptions {
@@ -48,6 +52,8 @@ export interface GeminiParserOptions {
   retryDelayMs?: number;
   /** Per-attempt deadline; 0 disables it (tests). */
   timeoutMs?: number;
+  /** Chain name; the fast fallback runs as its own parser ("gemini-lite"). */
+  name?: string;
 }
 
 interface GeminiPart {
@@ -76,10 +82,10 @@ export function GeminiParser(options: GeminiParserOptions = {}): Parser {
   const endpoint = options.endpoint ?? GEMINI_DEFAULT_ENDPOINT;
   const doFetch = options.fetch ?? fetch;
   const retryDelayMs = options.retryDelayMs ?? PROVIDER_RETRY_DELAY_MS;
-  const timeoutMs = options.timeoutMs ?? PROVIDER_TIMEOUT_MS;
+  const timeoutMs = options.timeoutMs ?? GEMINI_TIMEOUT_MS;
 
   return {
-    name: GEMINI_PARSER_NAME,
+    name: options.name ?? GEMINI_PARSER_NAME,
     supports: (input: ParseInput) => input.type === "text" || input.type === "image",
     async parse(input: ParseInput): Promise<ParseResult> {
       const apiKey = resolveApiKey(options.apiKey, GEMINI_API_KEY_ENV);
