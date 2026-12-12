@@ -48,7 +48,7 @@ export function realParsers(options: RealParsersOptions = {}): Parser[] {
     ...gemini,
     model: GEMINI_LITE_MODEL,
     name: GEMINI_LITE_PARSER_NAME,
-    timeoutMs: 20_000,
+    timeoutMs: 12_000,
   };
   return [GroqParser(groq), GeminiParser(gemini), GeminiParser(lite)];
 }

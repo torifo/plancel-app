@@ -31,8 +31,9 @@ export const GEMINI_PARSER_NAME = "gemini-flash";
 // gemini-3.5-flash at cutover) so the next rotation doesn't break us.
 export const GEMINI_DEFAULT_MODEL = "gemini-flash-latest";
 const GEMINI_DEFAULT_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta";
-// gemini-3.8-flash takes ~30–36s per booking (measured 2026-12-12); at 12s every photo import timed out.
-export const GEMINI_TIMEOUT_MS = 40_000;
+// gemini-3.8-flash took 23–50s per booking (measured 2026-12-12); at 12s every photo import timed out.
+// With Lite's 12s behind it, the worst case stays inside LINE's one-minute reply-token window.
+export const GEMINI_TIMEOUT_MS = 30_000;
 // Flash-Lite answers in 1–2s but misread a mixed まで/から policy 2 times in 3: the fallback, not the first choice.
 export const GEMINI_LITE_MODEL = "gemini-flash-lite-latest";
 export const GEMINI_LITE_PARSER_NAME = "gemini-lite";
