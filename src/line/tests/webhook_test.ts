@@ -417,6 +417,28 @@ Deno.test("webhook: a ledger with only finished reservations does not read as em
   });
 });
 
+Deno.test("webhook: a ledger where everything was cancelled is not told it is new", async () => {
+  await withKv(async (kv) => {
+    const { web, owner, webIds } = await makeWebDeps(kv);
+    const r = await createReservation(kv, owner.ledgerId, {
+      plan: null,
+      service: "やめた宿",
+      startsAt: "2027-07-20T15:00:00+09:00",
+      endsAt: null,
+      amount: 30000,
+      location: null,
+      policy: "staged",
+      confirmed: true,
+    }, webIds);
+    await cancelReservation(kv, owner.ledgerId, r.id, webIds);
+    const { deps, replies } = makeDeps({ web });
+    await post(deps, [textEvent("確認")]);
+    const body = replies[0]?.messages[0]?.text ?? "";
+    assertEquals(body.includes("予約メールやスクショを送れば登録できます"), false);
+    assertStringIncludes(body, "キャンセル済み 1件");
+  });
+});
+
 Deno.test("webhook: empty web ledger -> friendly one-liner, still navigable", async () => {
   await withKv(async (kv) => {
     const { web } = await makeWebDeps(kv);

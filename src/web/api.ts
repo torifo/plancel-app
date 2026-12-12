@@ -739,7 +739,8 @@ export async function handleWebApi(
     if (from === id) {
       return json({ error: "invalid", message: "同じ予約どうしはまとめられません" }, 400);
     }
-    if ((await getReservation(kv, token, from)) === null) return json({ error: "not found" }, 404);
+    const source = await getReservation(kv, token, from);
+    if (source === null) return json({ error: "not found" }, 404);
     let targetLedger = token;
     let ledgerOwner: WebUser | undefined;
     if ((await getReservation(kv, token, id)) === null) {
@@ -747,6 +748,17 @@ export async function handleWebApi(
       if (grant instanceof Response) return grant;
       targetLedger = grant.ledger;
       ledgerOwner = grant.ownerUser;
+    }
+    const kept = await getReservation(kv, targetLedger, id);
+    // Joined notes past the limit would be cut and the removed one deleted: its note would be lost.
+    if (
+      kept !== null && source.notes !== null && !(kept.notes ?? "").includes(source.notes) &&
+      (kept.notes === null ? 0 : kept.notes.length + 1) + source.notes.length > 2000
+    ) {
+      return json({
+        error: "invalid",
+        message: "メモが長すぎてまとめられません。どちらかのメモを短くしてからまとめてください",
+      }, 409);
     }
     // Who the removed one was shared with, read before it is gone.
     const carried = owner !== null ? await listMembers(kv, owner.id, from) : [];
@@ -1284,8 +1296,7 @@ async function handlePolicyTemplates(
   // pre-filling the wrong fee table is worse than no pre-fill at all.
   // "lookup" is therefore a reserved GET segment; a facility actually named
   // "lookup" stays reachable through PUT/DELETE, which never take this path.
-  if (segment === "lookup") {
-    if (req.method !== "GET") return json({ error: "method not allowed" }, 405);
+  if (segment === "lookup" && req.method === "GET") {
     const service = url.searchParams.get("service") ?? "";
     if (service.trim() === "") return json({ template: null });
     return json({ template: await getTemplate(kv, token, service) });

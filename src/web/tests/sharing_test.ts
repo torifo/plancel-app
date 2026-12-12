@@ -402,6 +402,24 @@ Deno.test("choosing one over a shared idea removes the idea; a booked one is ask
   });
 });
 
+Deno.test("merging is refused when the joined notes would not fit, instead of cutting one off", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const owner = await getOrCreateUserByEmail(kv, "o@x.jp", ids);
+    const keep = await createConfirmed(kv, ids, owner, "宿");
+    const dup = await createConfirmed(kv, ids, owner, "宿");
+    // Notes written before the input limit, or built up by earlier merges, can be long.
+    for (const [rid, ch] of [[keep, "あ"], [dup, "い"]] as const) {
+      const e = await kv.get<Record<string, unknown>>(["web", owner.ledgerId, "resv", rid]);
+      await kv.set(e.key, { ...e.value!, notes: ch.repeat(1500) });
+    }
+    const res = await asUser(kv, ids, owner, "POST", `${BASE}/${keep}/merge`, { from: dup });
+    assertEquals(res.status, 409);
+    const rows = (await (await asUser(kv, ids, owner, "GET", BASE)).json()).reservations;
+    assertEquals(rows.length, 2);
+  });
+});
+
 Deno.test("role defaults to viewer, and a pre-role membership row reads as viewer", async () => {
   await withKv(async (kv) => {
     const ids = makeAuthIds();

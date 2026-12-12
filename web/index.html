@@ -4844,6 +4844,7 @@
     // e: api() が投げたもの、fetch が投げたもの、または {status, message, path} の形。
     // lead: 何ができなかったかの一文。extra.text で文ごと差し替え、extra.sample で
     // 失敗の対象になった入力（サーバ側でもう一度マスクされる）を添える。
+    let reportSeq = 0;
     function failed(e, lead, extra) {
       if (e && e.guest) return; // デモの「登録すると使えます」は失敗ではない（案内は出してある）
       const opts = extra || {};
@@ -4851,6 +4852,7 @@
       openReportModal(text);
       reportRef = null;
       reportAfter = opts.then || null;
+      const seq = ++reportSeq; // 前の失敗の報告が遅れて届いても、いま開いている画面に混ぜない
       buildId().then((build) =>
         sendReport({
           kind: "error",
@@ -4864,6 +4866,7 @@
           sample: opts.sample ? String(opts.sample).slice(0, 4000) : undefined,
         })
       ).then((r) => {
+        if (seq !== reportSeq) return;
         reportRef = r && r.id ? r.id : null;
         q("#reportSent").textContent = reportRef
           ? "この失敗は開発者に自動で伝わりました。補足があれば下に書いて送れます。"
@@ -5459,7 +5462,7 @@
       const now = Date.now();
       const cell = (cls, html) => `<div class="cmp-cell${cls ? " " + cls : ""}">${html}</div>`;
       const line = (label, cells) => `<div class="cmp-label">${label}</div>${cells.join("")}`;
-      const priced = members.filter((r) => r.amount);
+      const priced = members.filter((r) => r.amount != null); // 0円も金額（未入力だけが「金額未定」）
       const cheapest = priced.length > 1 ? Math.min(...priced.map((r) => r.amount)) : null;
       const allPriced = priced.length === members.length;
       const dayTime = (r) => {
@@ -5501,7 +5504,7 @@
         const s = stageNow(r, now);
         if (s === null) return "不明";
         if (isFreeStage(s)) return "¥0";
-        const y = stageYen(s, r.amount || null);
+        const y = stageYen(s, r.amount ?? null);
         if (y === null) return `${feeLabel(s)}（金額未定）`;
         return s.yen !== undefined ? yen(y) : `${yen(y)}<span class="sub">${s.pct}%</span>`;
       };
@@ -5576,7 +5579,7 @@
         : "";
       q("#cmpBody").innerHTML = cmpAdd +
         `<p class="hint" style="margin-bottom:0">${span} に${w.count}が${members.length}件あります。${
-          over
+          over && g.party != null
             ? ` ${g.party}人${g.partyInferred ? "（推定）" : ""}に対して${g.total}人分あるので、${
               g.total - g.party
             }人分を外します。`
@@ -5597,7 +5600,7 @@
           members.map((r) =>
             cell(
               "",
-              r.amount
+              r.amount != null
                 ? yen(r.amount) +
                   (cheapest !== null && r.amount === cheapest
                     ? (allPriced && priced.filter((x) => x.amount === cheapest).length === 1
@@ -5965,7 +5968,7 @@
         .map((t) => `<option value="${esc(t)}">`).join("");
 
       const list = q("#list");
-      if (active.length === 0 && finished.length === 0 && cancelled.length === 0) {
+      if (active.length === 0 && finished.length === 0 && cancelled.length === 0 && goneShared.length === 0) {
         // 一度も読めていないうちは「予約が無い」と断定できない。始め方の案内を出すと
         // 既存の台帳が消えたように見えるので、読めていないことだけを言う。
         if (!dataLoaded && loadError === null) {
@@ -6005,7 +6008,7 @@
         const sameRef = u.sameRide && new Set(refs).size < refs.length;
         const thing = RIDE_THING[u.kind] || "予約";
         const note = sameRef && open
-          ? `<b class="short">同じ予約番号が${refs.length - new Set(refs).size + 1}件</b> · 同じ予約の入れ直しかもしれません${by}`
+          ? `<b class="short">同じ予約番号の予約が${refs.filter((x) => refs.indexOf(x) !== refs.lastIndexOf(x)).length}件</b> · 同じ予約の入れ直しかもしれません${by}`
           : u.mode === "split"
           ? `${u.party}人${inf}を${u.live.length}件に分けて予約（${
             u.live.map((r) => r.people + "人").join("＋")
@@ -6062,7 +6065,7 @@
           routeText(head),
           `${u.total}人分`,
           `予約${u.live.length}件`,
-          `合計 ${yen(sum)}${u.live.some((r) => !r.amount) ? "（金額未定あり）" : ""}`,
+          `合計 ${yen(sum)}${u.live.some((r) => r.amount == null) ? "（金額未定あり）" : ""}`,
         ].filter(Boolean).map((x) => `<span class="nw">${x}</span>`).join(" · ");
         const counts = {};
         for (const r of u.live) {
@@ -6381,8 +6384,8 @@
             }],
             noteHint: "記録に残り、共有している家族にも見えます。",
             run: async (_v, note) => {
-              await act("POST", `/api/reservations/${r.id}/drop`, { reason: note });
-              showSnack(`「${r.service}」を「いらなくなった」にしました`);
+              const ok = await act("POST", `/api/reservations/${r.id}/drop`, { reason: note });
+              if (ok) showSnack(`「${r.service}」を「いらなくなった」にしました`);
             },
           });
         }
@@ -6980,7 +6983,7 @@
           esc(r.service)
         }</b>を${a.pct === 0 ? "¥0" : cheapText(a)}で戻せるのは${fmtDate(dl)}まで</div><div class="ds">${after}それまでは何もしなくて大丈夫です。</div></div>`;
       }
-      const next = mine.filter((r) => startMs(r) > now)
+      const next = active.filter((r) => startMs(r) > now) // 共有された予約も「次の予約」（期限の見張りは持ち主の分だけ）
         .sort((a, b) => startMs(a) - startMs(b))[0];
       if (next) {
         const start = startMs(next), d = daysUntil(start, now);
@@ -7608,13 +7611,19 @@
       if (spec.deadlineMs) until = Math.min(until, spec.deadlineMs - DAY);
       return until > Date.now() + 60 * 60 * 1000 ? new Date(until).toISOString() : null;
     }
+    // 何件外せたかを返す（失敗したのに「〜にしました」と出さないため）。
     async function dropRows(rows, note) {
+      let done = 0;
       try {
-        for (const r of rows) await api("POST", `/api/reservations/${r.id}/drop`, { reason: note });
+        for (const r of rows) {
+          await api("POST", `/api/reservations/${r.id}/drop`, { reason: note });
+          done++;
+        }
       } catch (e) {
         failed(e);
       }
       await refresh();
+      return done === rows.length;
     }
     function openTodoSheet(spec) {
       if (!spec) return;
@@ -7716,15 +7725,15 @@
           if (value === "drop") {
             const rows = spec.rows || [spec.r];
             if (rows[0].shared) return dropShared(rows, note);
-            await dropRows(rows, note);
-            return showSnack(`「${rows[0].service}」を「いらなくなった」にしました`);
+            const ok = await dropRows(rows, note);
+            return ok && showSnack(`「${rows[0].service}」を「いらなくなった」にしました`);
           }
           if (value === "keep") {
             const own = spec.rest.filter((r) => !r.shared);
             const shared = spec.rest.filter((r) => r.shared);
-            await dropRows(own, note);
+            const ownOk = await dropRows(own, note);
             if (shared.length) await dropShared(shared, note);
-            return showSnack(`「${spec.kept.service}」のままにしました`);
+            return ownOk && showSnack(`「${spec.kept.service}」のままにしました`);
           }
           if (value === "compare") return openCompare(spec.unitKey);
           if (value === "edit") return openAdd(data.find((x) => x.id === spec.r.id));
@@ -8179,7 +8188,8 @@
     function applyFare() {
       renderTplSaveRow();
       const f = findFarePreset(q("#f_fare").value);
-      if (!f) return;
+      // 運賃の規定は飛行機のもの。宿の料金プランに同じ名前があっても、宿の規定を書き換えない。
+      if (!f || (q("#f_kind").value && q("#f_kind").value !== "flight")) return;
       q("#f_fare").value = f.label; // 打ち方がちがっても、知っている運賃は1つの名前で持つ
       tplUndoPolicy = readPolicy();
       tplAppliedFor = "fare:" + f.label;
@@ -9432,7 +9442,8 @@
         );
         return;
       }
-      await reloadMe();
+      // 解除は成功している。読み直しに失敗しても、古い「連携済み」のまま描かない。
+      if ((await reloadMe()) !== "ok" && ME && ME.line) ME.line = { ...ME.line, linked: false };
       lineCode = null;
       renderLineSection();
       lineNote("連携を解除しました。", "ok");

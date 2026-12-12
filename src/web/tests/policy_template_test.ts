@@ -216,6 +216,19 @@ Deno.test("policy-templates API: put, list, lookup, delete", async () => {
   });
 });
 
+Deno.test('policy-templates API: a facility named "lookup" can still be saved and deleted', async () => {
+  await withKv(async (kv) => {
+    const ids = makeIds();
+    const put = await handleWebApi(
+      kv,
+      reqOf("PUT", pathOf("lookup"), "t", { policy: "free24" }),
+      ids,
+    );
+    assertEquals(put.status, 200);
+    assertEquals((await handleWebApi(kv, reqOf("DELETE", pathOf("lookup"), "t"), ids)).status, 204);
+  });
+});
+
 Deno.test('policy-templates API: "unknown" / malformed / bad method are rejected', async () => {
   await withKv(async (kv) => {
     const ids = makeIds();

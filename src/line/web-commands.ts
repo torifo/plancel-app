@@ -352,13 +352,14 @@ const text = (t: string): LineTextMessage => ({ type: "text", text: t });
 async function splitByFinished(
   deps: LineWebDeps,
   owner: WebUser,
-): Promise<{ active: WebReservation[]; finished: WebReservation[] }> {
+): Promise<{ active: WebReservation[]; finished: WebReservation[]; cancelled: number }> {
   const all = await listReservations(deps.kv, owner.ledgerId);
   const nowMs = deps.nowMs();
   const live = all.filter((r) => r.status !== "cancelled");
   return {
     active: live.filter((r) => !isFinished(r, nowMs)),
     finished: live.filter((r) => isFinished(r, nowMs)),
+    cancelled: all.length - live.length,
   };
 }
 
@@ -373,7 +374,7 @@ export async function buildCheckReply(
   owner: WebUser,
 ): Promise<LineTextMessage> {
   const label = accountLabel(owner);
-  const { active, finished } = await splitByFinished(deps, owner);
+  const { active, finished, cancelled } = await splitByFinished(deps, owner);
   // 終わった分の件数は添えるだけ。「まだありません」と言い切ると、過去の予約が
   // あるのに台帳が空だと読めてしまう。
   const finishedNote = finished.length === 0
@@ -382,8 +383,10 @@ export async function buildCheckReply(
   if (active.length === 0) {
     return withMenu(
       text(
-        finished.length === 0
+        finished.length === 0 && cancelled === 0
           ? `${label} の台帳に予約はまだありません。予約メールやスクショを送れば登録できます。`
+          : finished.length === 0
+          ? `${label} にこれからの予約はありません（キャンセル済み ${cancelled}件）。`
           : `${label} にこれからの予約はありません。${finishedNote[0]}`,
       ),
       "check",
