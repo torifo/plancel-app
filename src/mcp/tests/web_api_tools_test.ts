@@ -712,11 +712,11 @@ Deno.test("web-api MCP: answer_suggestion accepts or declines a family member's 
     await client.callTool({ name: "answer_suggestion", arguments: { id: "R7", answer: "accept" } });
     await client.callTool({
       name: "answer_suggestion",
-      arguments: { id: "R7", answer: "decline" },
+      arguments: { id: "R7", answer: "decline", action: "cancel" },
     });
     assertEquals(calls.map((c) => [c.method, c.url, c.body]), [
       ["POST", "https://plancel.test/api/reservations/R7/suggest/accept", undefined],
-      ["DELETE", "https://plancel.test/api/reservations/R7/suggest", undefined],
+      ["DELETE", "https://plancel.test/api/reservations/R7/suggest", { action: "cancel" }],
     ]);
     const bad = await client.callTool({
       name: "answer_suggestion",

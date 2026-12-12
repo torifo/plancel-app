@@ -1064,7 +1064,15 @@ Deno.test("party: bookings say how many they are for, trips how many go, and ove
 
     // Drop: mine steps down (to_cancel; an idea is simply out); hers becomes a proposal.
     const idea = await mk(me, { service: "案の便", kind: "flight", booked: false });
-    assertEquals((await asUser(kv, ids, me, "POST", `${BASE}/${jal.id}/drop`)).status, 200);
+    // A page that still shows it as something else (changed on another device) is refused.
+    assertEquals(
+      (await asUser(kv, ids, me, "POST", `${BASE}/${jal.id}/drop`, { from: "confirmed" })).status,
+      409,
+    );
+    assertEquals(
+      (await asUser(kv, ids, me, "POST", `${BASE}/${jal.id}/drop`, { from: "candidate" })).status,
+      200,
+    );
     assertEquals((await asUser(kv, ids, me, "POST", `${BASE}/${idea.id}/drop`)).status, 200);
     const mine = Object.fromEntries(
       (await listReservations(kv, me.ledgerId)).map((r) => [r.service, r.status]),

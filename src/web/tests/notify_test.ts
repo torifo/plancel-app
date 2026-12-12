@@ -706,7 +706,7 @@ Deno.test("proposals: the owner is told once, by LINE when linked, and the next 
     const pushed: { to: string; text: string }[] = [];
     assertEquals(await sweepSuggestionNotifications(withLine(makeDeps(kv, sent), pushed)), 1);
     assertEquals([pushed.length, pushed[0]?.to, sent.length], [1, "U-mom", 1]);
-    assertEquals(pushed[0]!.text.includes("確定を提案"), true);
+    assertEquals(pushed[0]!.text.includes("「これにしよう」と伝えています"), true);
   } finally {
     kv.close();
   }

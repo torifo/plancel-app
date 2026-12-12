@@ -496,7 +496,8 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
       "重なっている飛行機・電車・バス、parking なら同じ期間に重なっている駐車場（自分のものと共有されたものを含む。どちらか1つにするはずなので、" +
       "金額と freeUntil、reservations の同じ id にある feeSchedule を並べてユーザーに見せ、どちらにするか聞く。" +
       "owner は共有してくれた持ち主の名前で、null は自分の予約。decideBy は組の中でいちばん早い freeUntil で、" +
-      "それまでに決めればどちらを外しても無料（残す方が決まっているなら、外す方の freeUntil が実際の期限）。" +
+      "それまでに決めればどちらを外しても無料（残す方が決まっているなら、外す方の freeUntil が実際の期限。" +
+      "どれかの無料期限がもう過ぎていれば null なので、各 freeUntil を見せる）。" +
       "決まったら choose_reservation）。overlaps の mode は、旅行の人数（party）と各予約の people から: " +
       '"choose"＝どれか1つ（人数が分からない予約がある）、"split"＝人数を分けて取った予約で全部使う（決めることは無い。' +
       "外さない。shortBy が 1 以上なら、その人数分の席がまだ無いのでユーザーに伝える）、" +
@@ -970,6 +971,9 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
     answer: z.enum(["accept", "decline"]).describe(
       '"accept"＝提案どおりに確定かキャンセルにする、"decline"＝提案を断る（予約は変わらない）',
     ),
+    action: z.enum(["cancel", "confirm"]).optional().describe(
+      "一覧で読んだ suggestion.action をそのまま入れる。読んだあとに家族が中身を変えていたら、答えずに止まる",
+    ),
   });
   server.registerTool(
     "answer_suggestion",
@@ -985,9 +989,10 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
       const parsed = answerInput.safeParse(args ?? {});
       if (!parsed.success) return invalidArgs(parsed.error.issues);
       const path = `/api/reservations/${parsed.data.id}/suggest`;
+      const seen = parsed.data.action ? { action: parsed.data.action } : undefined;
       return parsed.data.answer === "accept"
-        ? callApi(cfg, "POST", `${path}/accept`)
-        : callApi(cfg, "DELETE", path);
+        ? callApi(cfg, "POST", `${path}/accept`, seen)
+        : callApi(cfg, "DELETE", path, seen);
     },
   );
   const tripPeopleInput = z.object({

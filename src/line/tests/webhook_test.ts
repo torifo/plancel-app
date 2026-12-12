@@ -353,6 +353,29 @@ Deno.test("webhook: 「確認」 -> web-ledger summary + action Quick Reply", as
   });
 });
 
+Deno.test("webhook: 「確認」 tells apart two candidates with the same name by their day", async () => {
+  await withKv(async (kv) => {
+    const { web, owner, webIds } = await makeWebDeps(kv);
+    for (const day of ["22", "23"]) {
+      await createReservation(kv, owner.ledgerId, {
+        plan: null,
+        service: "翠嶺館",
+        startsAt: `2026-08-${day}T15:00:00+09:00`,
+        endsAt: null,
+        amount: null,
+        location: null,
+        policy: "unknown",
+        confirmed: false,
+      }, webIds);
+    }
+    const { deps, replies } = makeDeps({ web });
+    await post(deps, [textEvent("確認")]);
+    const labels = (replies[0]?.messages[0]?.quickReply?.items ?? [])
+      .map((i) => i.action.label).filter((l) => l.startsWith("確定:"));
+    assertEquals(labels.sort(), ["確定:翠嶺館 8/22", "確定:翠嶺館 8/23"]);
+  });
+});
+
 Deno.test("webhook: 「確認」 leaves finished reservations out of the list and the total", async () => {
   await withKv(async (kv) => {
     const { web, owner, webIds } = await makeWebDeps(kv);
@@ -837,6 +860,38 @@ Deno.test("webhook: webact cancel -> reservation cancelled; stale id -> polite r
     const stale = await post(deps, [postback("webact|cancel|R-gone", "reply-3")]);
     assertEquals(stale.handled, ["web:cancel"]);
     assertStringIncludes(replies[1]?.messages[0]?.text ?? "", "すでに処理済み");
+    assertEquals((await getReservation(kv, owner.ledgerId, r.id))?.log?.at(-1)?.what, "cancelled");
+  });
+});
+
+Deno.test("webhook: webact cancel leaves one candidate in the group -> it is chosen, like the web", async () => {
+  await withKv(async (kv) => {
+    const { web, owner, webIds, mutated } = await makeWebDeps(kv);
+    const base = {
+      plan: "8月の宿",
+      startsAt: "2026-08-22T15:00:00+09:00",
+      endsAt: null,
+      amount: null,
+      location: null,
+      policy: "free24" as const,
+      confirmed: false,
+    };
+    const a = await createReservation(kv, owner.ledgerId, { ...base, service: "翠嶺館" }, webIds);
+    const b = await createReservation(kv, owner.ledgerId, { ...base, service: "汐風" }, webIds);
+    const { deps, replies } = makeDeps({ web });
+    await post(deps, [{
+      type: "postback",
+      replyToken: "reply-s",
+      source: { type: "user", userId: OWNER },
+      postback: { data: `webact|cancel|${a.id}` },
+    }]);
+    const left = await getReservation(kv, owner.ledgerId, b.id);
+    assertEquals([left?.status, left?.log?.at(-1)?.note], [
+      "confirmed",
+      "残りが1つになったので決定",
+    ]);
+    assertEquals(mutated, [a.id, b.id]);
+    assertStringIncludes(replies[0]?.messages[0]?.text ?? "", "残った「汐風」に決めました");
   });
 });
 

@@ -116,6 +116,11 @@ Deno.test("log: a booked one is asked about, and accepting turns it to_cancel wi
       at: "x",
     });
     assertEquals(stale.status, 409);
+    // An AI that read "confirm" must not carry out the "cancel" now there.
+    const swapped = await call(kv, ids, owner, "POST", `/api/reservations/${id}/suggest/accept`, {
+      action: "confirm",
+    });
+    assertEquals(swapped.status, 409);
     await call(kv, ids, owner, "POST", `/api/reservations/${id}/suggest/accept`, {
       at: r.suggestion!.at,
     });

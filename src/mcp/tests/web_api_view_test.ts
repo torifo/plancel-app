@@ -459,6 +459,13 @@ Deno.test("view: the list lines up different stays held for the same night, with
     presentList([mine, row({ id: "DINNER" })], listFilterSchema.parse({}), NOW).overlaps,
     undefined,
   );
+  // Once hers is past its free time, "dropping either is free" no longer holds.
+  const later = presentList(
+    [mine, hers],
+    listFilterSchema.parse({}),
+    Date.parse("2026-12-13T03:00:00Z"),
+  );
+  assertEquals(later.overlaps?.[0]?.decideBy, null);
 });
 
 Deno.test("view: parking held for overlapping days is listed in overlaps as parking", () => {

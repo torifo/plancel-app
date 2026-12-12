@@ -67,11 +67,13 @@ import {
   patchReservation,
   restoreReservation,
   setSuggestion,
+  settleLastInPlan,
   webCreateSchema,
   type WebIds,
   type WebLogWhat,
   webPatchSchema,
   type WebReservation,
+  webStatusSchema,
   WebTransitionError,
 } from "./store.ts";
 import { getUser, type WebUser } from "./users.ts";
@@ -113,7 +115,6 @@ import {
   setMemberRole,
 } from "./sharing.ts";
 import { queueNotice } from "./notify.ts";
-import { isFinished } from "./lifecycle.ts";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -183,6 +184,16 @@ const suggestSchema = z.object({
 const reasonSchema = z.object({ reason: reasonText.nullable().default(null) }).catch({
   reason: null,
 });
+// `from` is the status the page showed; another device may have changed it since (stale page).
+const dropSchema = z.object({
+  reason: reasonText.nullable().default(null),
+  from: webStatusSchema.optional(),
+}).catch({ reason: null });
+const changedMeanwhile = () =>
+  json({
+    error: "changed",
+    message: "ほかの人が先にこの予約を変えていました。読み込み直したので、もう一度確かめてください",
+  }, 409);
 const tripPeopleSchema = z.object({ people: z.number().int().min(1).max(99).nullable() });
 
 /** 409 for a refused transition: the stable message, plus the next step. */
@@ -356,19 +367,10 @@ export async function handleWebApi(
 
   // Removals that leave one live entry in a candidate group make that one the choice (owner 2026-12-12).
   const settleLast = async (ledger: string, plan: string | null, ownerUser?: WebUser) => {
-    if (plan === null) return;
-    const nowMs = Temporal.Instant.from(ids.nowIso()).epochMilliseconds;
-    const live = (await listReservations(kv, ledger)).filter((x) =>
-      x.plan === plan && (x.status === "candidate" || x.status === "confirmed") &&
-      !isFinished(x, nowMs)
-    );
-    if (live.length !== 1 || live[0]!.status !== "candidate") return;
-    const done = await confirmReservationWithEffects(kv, ledger, live[0]!.id, ids, actor).catch(
-      () => null,
-    );
+    const done = await settleLastInPlan(kv, ledger, plan, ids, actor);
     if (done === null) return;
-    await logIt(ledger, live[0]!.id, "confirmed", "残りが1つになったので決定");
-    mutated(live[0]!.id, ownerUser);
+    await logIt(ledger, done.id, "confirmed", "残りが1つになったので決定");
+    mutated(done.id, ownerUser);
   };
   const othersOn = async (ownerUser: WebUser, resvId: string) =>
     [
@@ -716,8 +718,7 @@ export async function handleWebApi(
     if (cur.booked === false || !["candidate", "confirmed", "to_cancel"].includes(cur.status)) {
       return json({
         error: "invalid",
-        message:
-          "キャンセル済みにできるのは、予約してあってまだ使っていない予約だけです。案は持ち主に提案してください",
+        message: "キャンセル済みにできるのは、予約してあってまだ使っていない予約だけです",
       }, 400);
     }
     const done = await cancelReservation(kv, grant.ledger, id, ids, actor);
@@ -793,8 +794,9 @@ export async function handleWebApi(
   // to_cancel (or simply out, if never booked), the call to the place stays the
   // user's. Shared: proposed to the owner, as everywhere else.
   if (action === "drop" && req.method === "POST") {
-    const { reason } = reasonSchema.parse((await readJson(req)) ?? {});
+    const { reason, from } = dropSchema.parse((await readJson(req)) ?? {});
     const own = await getReservation(kv, token, id);
+    if (own !== null && from !== undefined && own.status !== from) return changedMeanwhile();
     if (own !== null) {
       const affected = await markLost(kv, token, [id], ids, actor);
       await logIt(token, id, "dropped", reason);
@@ -808,6 +810,7 @@ export async function handleWebApi(
       return json({ error: "not found" }, 404);
     }
     const theirs = await getReservation(kv, ownerUser.ledgerId, id);
+    if (theirs !== null && from !== undefined && theirs.status !== from) return changedMeanwhile();
     if (theirs !== null && isIdea(theirs)) {
       await removeIdea(ownerUser.ledgerId, ownerUser, theirs, reason);
       return json({ removed: true, owner: displayLabel(ownerUser) });
@@ -835,21 +838,24 @@ export async function handleWebApi(
   if (action === "suggest") {
     // The owner answers the proposal they saw: one swapped in meanwhile must not be carried out instead.
     const proposalChanged = async (r: WebReservation) => {
-      const want =
-        z.object({ at: z.string().optional() }).catch({}).parse((await readJson(req)) ?? {}).at;
-      return want !== undefined && r.suggestion?.at !== want;
+      const want = z.object({
+        at: z.string().optional(),
+        action: z.enum(["cancel", "confirm"]).optional(),
+      }).catch({}).parse((await readJson(req)) ?? {});
+      return (want.at !== undefined && r.suggestion?.at !== want.at) ||
+        (want.action !== undefined && r.suggestion?.action !== want.action);
     };
     const proposalChangedReply = () =>
       json({
-        error: "invalid",
-        message: "提案が変わりました。もう一度読み込んでから答えてください",
+        error: "changed",
+        message: "聞かれていた内容が変わりました。もう一度読み込んでから答えてください",
       }, 409);
     if (sub === "accept" && req.method === "POST") {
       const cur = await getReservation(kv, token, id);
       if (cur === null) return await memberGate(kv, user, id, "owner");
       // Read raw from KV: an older record has no `suggestion` key at all.
       if (cur.suggestion == null) {
-        return json({ error: "invalid", message: "提案はありません" }, 400);
+        return json({ error: "invalid", message: "聞かれていることはありません" }, 400);
       }
       if (await proposalChanged(cur)) return proposalChangedReply();
       const proposal = `${cur.suggestion.byName}さん「${
@@ -884,13 +890,16 @@ export async function handleWebApi(
       if (own !== null) {
         if (await proposalChanged(own)) return proposalChangedReply();
         const was = own.suggestion;
-        const r = await setSuggestion(kv, token, id, null);
+        const r = await setSuggestion(kv, token, id, null, was?.at ?? null);
+        if (r === null) return proposalChangedReply();
         if (was != null) {
           await logIt(
             token,
             id,
             "declined",
-            `${was.byName}さんの${was.action === "cancel" ? "キャンセル" : "確定"}の提案`,
+            `${was.byName}さん「${
+              was.action === "cancel" ? "キャンセルでどう？" : "これにしよう"
+            }」`,
           );
         }
         mutated(id);
@@ -911,7 +920,7 @@ export async function handleWebApi(
       if (own !== null) {
         return json({
           error: "invalid",
-          message: "自分の予約は、提案せずにそのまま確定・キャンセルできます",
+          message: "自分の予約は、聞かずにそのまま確定・キャンセルできます",
         }, 400);
       }
       const parsed = suggestSchema.safeParse(await readJson(req));
@@ -1055,7 +1064,12 @@ export async function handleWebApi(
   }
 
   if (action === "restore" && req.method === "POST") {
-    const r = await restoreReservation(kv, token, id, ids, actor);
+    const from = z.object({ from: z.enum(["cancelled", "to_cancel"]).optional() }).catch({})
+      .parse((await readJson(req)) ?? {}).from;
+    const r = await restoreReservation(kv, token, id, ids, actor, from);
+    if (r && from !== undefined && (r.status === "cancelled" || r.status === "to_cancel")) {
+      return changedMeanwhile();
+    }
     if (r) {
       const logged = await logIt(token, id, "restored");
       mutated(r.id);

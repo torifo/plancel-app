@@ -37,6 +37,17 @@ Deno.test("ics: a TZID time is read in that zone, not the device's", async () =>
   const [ev] = parse(ics(["SUMMARY:NY dinner", "DTSTART;TZID=America/New_York:20270110T090000"]));
   // 2027-01-10 09:00 in New York (UTC-5) is 14:00 UTC.
   assertEquals(ev!.startsAt, "2027-01-10T14:00:00.000Z");
+  // The morning summer time starts (03:30 is already UTC-4).
+  const [dst] = parse(ics(["SUMMARY:NY", "DTSTART;TZID=America/New_York:20270314T033000"]));
+  assertEquals(dst!.startsAt, "2027-03-14T07:30:00.000Z");
+});
+
+Deno.test("ics: an event the calendar cancelled is not offered as a booking", async () => {
+  const parse = await loadParser();
+  assertEquals(
+    parse(ics(["SUMMARY:中止の会", "STATUS:CANCELLED", "DTSTART:20271219T060000Z"])),
+    [],
+  );
 });
 
 Deno.test("ics: DTEND is carried, and an all-day end is the last day, not the day after", async () => {

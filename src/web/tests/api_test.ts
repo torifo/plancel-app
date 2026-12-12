@@ -496,9 +496,19 @@ Deno.test("web api: キャンセルをやめると、元の状態（確定なら
       ids,
     )).json()).reservation;
     await handleWebApi(kv, reqOf("POST", `${BASE}/${c.id}/cancel`, "t"), ids);
-    const back =
-      (await (await handleWebApi(kv, reqOf("POST", `${BASE}/${c.id}/restore`, "t"), ids)).json())
-        .reservation;
+    // A page that still shows it as to-cancel must not undo the cancellation recorded since.
+    const stale = await handleWebApi(
+      kv,
+      reqOf("POST", `${BASE}/${c.id}/restore`, "t", { from: "to_cancel" }),
+      ids,
+    );
+    assertEquals(stale.status, 409);
+    const back = (await (await handleWebApi(
+      kv,
+      reqOf("POST", `${BASE}/${c.id}/restore`, "t", { from: "cancelled" }),
+      ids,
+    )).json())
+      .reservation;
     assertEquals(back.status, "candidate");
   });
 });

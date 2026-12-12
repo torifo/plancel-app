@@ -30,15 +30,18 @@
  * (FR-008).
  */
 import {
+  appendLog,
   cancelReservation,
   confirmReservation,
   createReservation,
   getReservation,
   listReservations,
   patchReservation,
+  settleLastInPlan,
   type WebReservation,
   WebTransitionError,
 } from "../web/store.ts";
+import { displayLabel } from "../web/sharing.ts";
 import type { CancellationPolicyOrUnknown } from "../core/schema/mod.ts";
 import {
   type AuthIds,
@@ -310,7 +313,12 @@ function quickReplyItems(active: WebReservation[], limit: number): LineQuickRepl
       : (r.status === "to_cancel" || r.status === "confirmed" ? "cancel" : null);
     if (action === null) continue;
     const prefix = action === "confirm" ? "確定:" : "キャンセル済:";
-    const label = `${prefix}${r.service.slice(0, MAX_NAME)}`.slice(0, MAX_LABEL);
+    // Two with the same name (the same inn on two nights) would read the same: add the day.
+    const z = active.some((x) => x !== r && x.service === r.service)
+      ? toInstantOrNull(r.startsAt)?.toZonedDateTimeISO("Asia/Tokyo")
+      : undefined;
+    const day = z ? ` ${z.month}/${z.day}` : "";
+    const label = `${prefix}${r.service.slice(0, MAX_NAME - day.length)}${day}`.slice(0, MAX_LABEL);
     items.push({
       type: "action",
       action: {
@@ -593,11 +601,27 @@ export async function applyWebAction(
   const before = await getReservation(deps.kv, ledger, id);
   if (before === null) return text(STALE);
 
+  // Same log and last-one settling as the web API, so LINE does not leave a different trail.
+  const logAs = (resvId: string, what: "cancelled" | "confirmed", note: string | null = null) =>
+    appendLog(deps.kv, ledger, resvId, {
+      at: deps.ids.nowIso(),
+      by: owner.id,
+      byName: displayLabel(owner),
+      what,
+      note,
+    });
   if (action === "cancel") {
     const r = await cancelReservation(deps.kv, ledger, id, deps.ids, owner.id);
     if (r === null) return text(STALE);
+    await logAs(id, "cancelled");
     deps.onMutate?.(owner, id);
-    return text(`キャンセル済みにしました: ${r.service}（${label}）。「確認」で一覧`);
+    const settled = await settleLastInPlan(deps.kv, ledger, r.plan, deps.ids, owner.id);
+    if (settled !== null) {
+      await logAs(settled.id, "confirmed", "残りが1つになったので決定");
+      deps.onMutate?.(owner, settled.id);
+    }
+    const tail = settled === null ? "" : ` — 残った「${settled.service}」に決めました。`;
+    return text(`キャンセル済みにしました: ${r.service}（${label}）${tail}「確認」で一覧`);
   }
 
   // Count the plan siblings settleSiblings() is about to flip, before the write.
@@ -620,6 +644,7 @@ export async function applyWebAction(
     throw error;
   }
   if (r === null) return text(STALE);
+  await logAs(id, "confirmed");
   deps.onMutate?.(owner, id);
   const note = siblings > 0
     ? ` — 同じ候補グループの残り${siblings}件を要キャンセルにしました。`

@@ -476,9 +476,11 @@ export function summarizeOverlaps(
       .map((r, i) => ({ r, i }))
       .sort((a, b) => rk(a.r) - rk(b.r) || a.i - b.i)
       .map((x) => x.r);
-    const deadlines = members
+    const booked = members
       .map((r) => r.booked === false ? null : freeDeadlineMs(r.policy, r.startsAt))
-      .filter((d): d is number => d !== null && d > nowMs);
+      .filter((d): d is number => d !== null);
+    // "Free whichever goes" only holds while none of them is already past its free time.
+    const deadlines = booked.some((d) => d <= nowMs) ? [] : booked;
     const trip = members.find((r) => r.trip != null)?.trip ?? null;
     const read = partyOfTrip(trip, live, trips);
     const { mode, total } = (ride ? classifyRide : classifyAlternatives)(members, read.party);

@@ -798,6 +798,27 @@ export async function confirmReservationWithEffects(
   );
 }
 
+/** A removal that leaves one live candidate in `plan` makes it the choice (owner 2026-12-12); returns it, else null. */
+export async function settleLastInPlan(
+  kv: Deno.Kv,
+  token: string,
+  plan: string | null,
+  ids: WebIds,
+  actor: WebActor = null,
+): Promise<WebReservation | null> {
+  if (plan === null) return null;
+  const nowMs = Temporal.Instant.from(ids.nowIso()).epochMilliseconds;
+  const live = (await listReservations(kv, token)).filter((x) =>
+    x.plan === plan && (x.status === "candidate" || x.status === "confirmed") &&
+    !isFinished(x, nowMs)
+  );
+  if (live.length !== 1 || live[0]!.status !== "candidate") return null;
+  const done = await confirmReservationWithEffects(kv, token, live[0]!.id, ids, actor).catch(
+    () => null,
+  );
+  return done === null ? null : done.reservation;
+}
+
 /**
  * Brings a cancelled / to_cancel reservation back to candidate (owner
  * 2026-07-22: nothing vanishes on its own — cancelled items stay listed
@@ -810,26 +831,27 @@ export async function restoreReservation(
   id: string,
   ids: WebIds,
   actor: WebActor = null,
+  from?: "cancelled" | "to_cancel",
 ): Promise<WebReservation | null> {
-  const cur = await getReservation(kv, token, id);
-  if (cur === null) return null;
-  if (cur.status !== "cancelled" && cur.status !== "to_cancel") return cur;
-  // Back to what it was; confirmed only while nothing else in its group took that place meanwhile.
-  const nowMs = Temporal.Instant.from(ids.nowIso()).epochMilliseconds;
-  const taken = cur.plan !== null &&
-    (await listReservations(kv, token)).some((x) =>
-      x.id !== id && x.plan === cur.plan && x.status === "confirmed" && !isFinished(x, nowMs)
-    );
-  const { prevStatus: _was, ...rest } = cur;
-  const next: WebReservation = {
-    ...rest,
-    status: cur.prevStatus === "confirmed" && !taken ? "confirmed" : "candidate",
-    suggestion: null,
-    updated_at: ids.nowIso(),
-    updated_by: actor,
-  };
-  await put(kv, token, next);
-  return next;
+  return await rewrite(kv, token, id, async (cur) => {
+    // `from` is what the page showed; a family member may have recorded the cancellation since (stale page).
+    if (cur.status !== "cancelled" && cur.status !== "to_cancel") return cur;
+    if (from !== undefined && cur.status !== from) return cur;
+    // Back to what it was; confirmed only while nothing else in its group took that place meanwhile.
+    const nowMs = Temporal.Instant.from(ids.nowIso()).epochMilliseconds;
+    const taken = cur.plan !== null &&
+      (await listReservations(kv, token)).some((x) =>
+        x.id !== id && x.plan === cur.plan && x.status === "confirmed" && !isFinished(x, nowMs)
+      );
+    const { prevStatus: _was, ...rest } = cur;
+    return {
+      ...rest,
+      status: cur.prevStatus === "confirmed" && !taken ? "confirmed" : "candidate",
+      suggestion: null,
+      updated_at: ids.nowIso(),
+      updated_by: actor,
+    };
+  });
 }
 
 export async function cancelReservation(
@@ -839,18 +861,33 @@ export async function cancelReservation(
   ids: WebIds,
   actor: WebActor = null,
 ): Promise<WebReservation | null> {
-  const cur = await getReservation(kv, token, id);
-  if (cur === null) return null;
-  const next: WebReservation = {
+  return await rewrite(kv, token, id, (cur) => ({
     ...cur,
     status: "cancelled",
     ...(cur.status === "candidate" || cur.status === "confirmed" ? { prevStatus: cur.status } : {}),
     suggestion: null,
     updated_at: ids.nowIso(),
     updated_by: actor,
-  };
-  await put(kv, token, next);
-  return next;
+  }));
+}
+
+/** Checked read-modify-write: a plain read-then-put brought back a reservation deleted in between. */
+async function rewrite(
+  kv: Deno.Kv,
+  token: string,
+  id: string,
+  change: (cur: WebReservation) => WebReservation | Promise<WebReservation>,
+): Promise<WebReservation | null> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const e = await kv.get<WebReservation>(key(token, id));
+    if (e.value === null) return null;
+    const parsed = webReservationSchema.safeParse(e.value);
+    const cur = parsed.success ? parsed.data : e.value;
+    const next = await change(cur);
+    if (next === cur) return cur;
+    if ((await kv.atomic().check(e).set(key(token, id), next).commit()).ok) return next;
+  }
+  return null;
 }
 
 /**
@@ -930,11 +967,14 @@ export async function setSuggestion(
   ledger: string,
   id: string,
   suggestion: WebSuggestion | null,
+  expectAt?: string | null,
 ): Promise<WebReservation | null> {
   for (let attempt = 0; attempt < 3; attempt++) {
     const entry = await kv.get<WebReservation>(key(ledger, id));
     const parsed = webReservationSchema.safeParse(entry.value);
     if (!parsed.success) return null;
+    // Only over the proposal the caller read: one answered or replaced meanwhile is left as it is.
+    if (expectAt !== undefined && (parsed.data.suggestion?.at ?? null) !== expectAt) return null;
     const next: WebReservation = { ...parsed.data, suggestion };
     const done = await kv.atomic().check(entry).set(key(ledger, id), next).commit();
     if (done.ok) return next;

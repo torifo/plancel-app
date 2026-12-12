@@ -454,21 +454,23 @@ export async function sweepSuggestionNotifications(deps: NotifyDeps): Promise<nu
       const lines = pending.map((r) => {
         const s = r.suggestion!;
         const day = shortDay(r.startsAt);
-        const what = s.action === "cancel" ? "キャンセル" : "確定";
-        return `・${s.byName} さんが「${r.service}」${
-          day ? `（${day}）` : ""
-        }の${what}を提案しています${s.note ? `（理由: ${s.note}）` : ""}`;
+        const asked = s.action === "cancel"
+          ? "「キャンセルでどう？」と聞いています"
+          : "「これにしよう」と伝えています";
+        return `・${s.byName} さんが「${r.service}」${day ? `（${day}）` : ""}について${asked}${
+          s.note ? `（理由: ${s.note}）` : ""
+        }`;
       });
       const body = [
-        "plancel: 共有している予約に提案が届いています",
+        "plancel: 共有している予約について、家族から連絡があります",
         ...lines,
         "",
-        "受けるかどうかは、台帳の「今日やること」から選べます。",
+        "どうするかは、台帳の「今日やること」から選べます。",
         deps.baseUrl,
       ].join("\n");
       try {
         if (line !== undefined && lineUserId !== null) await line.push(lineUserId, body);
-        else await deps.send(user.email, "plancel: 予約への提案が届いています", body);
+        else await deps.send(user.email, "plancel: 予約について家族から連絡があります", body);
       } catch (err) {
         log.warn("proposal notification send failed; will retry", {
           userId: user.id,
@@ -482,7 +484,13 @@ export async function sweepSuggestionNotifications(deps: NotifyDeps): Promise<nu
         await deps.kv.set([EMAIL_QUOTA, date], emailsToday, { expireIn: EMAIL_QUOTA_TTL_MS });
       }
       for (const r of pending) {
-        await setSuggestion(deps.kv, user.ledgerId, r.id, { ...r.suggestion!, notifiedAt: nowIso });
+        await setSuggestion(
+          deps.kv,
+          user.ledgerId,
+          r.id,
+          { ...r.suggestion!, notifiedAt: nowIso },
+          r.suggestion!.at,
+        );
       }
       sent++;
     } catch (err) {
