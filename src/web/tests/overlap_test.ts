@@ -349,3 +349,17 @@ Deno.test("ride: bookings of one flight that each say their seats are one ride, 
   // More seats than the trip holds stays over.
   assertEquals(classifyRide([b("A", 4), b("B", 4)], 4), { mode: "over", total: 8 });
 });
+
+Deno.test("party: two bookings of one number with different headcounts give the same answer in either order", () => {
+  const seat = (id: string, people: number) => ({
+    id,
+    status: "confirmed",
+    people,
+    service: "JAL665",
+    ref: "ABC123",
+    startsAt: "2026-12-19T12:05:00+09:00",
+  });
+  const a = partySize(null, [seat("A", 2), seat("B", 3)]);
+  assertEquals(a, partySize(null, [seat("B", 3), seat("A", 2)]));
+  assertEquals(a, { party: 3, inferred: true });
+});

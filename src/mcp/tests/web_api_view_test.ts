@@ -7,11 +7,14 @@ import { assertEquals, assertStringIncludes } from "jsr:@std/assert@^1.0.19";
 import {
   API_ERROR_HINTS,
   findDuplicate,
+  findPossibleDuplicates,
   findSameDay,
   jst,
   listFilterSchema,
   presentList,
   presentReservation,
+  summarizeOverlaps,
+  summarizeTrips,
 } from "../web_api_view.ts";
 import type { WebReservation } from "../../web/store.ts";
 
@@ -341,6 +344,7 @@ Deno.test("view: a trip is summed up, and each row says what is still to be chec
     from: "2026-12-19",
     to: "2026-12-20",
     confirmedYen: 48000,
+    confirmedAmountUnknown: 0,
     expectedYen: 48000 + 22000 + 8000,
     // The unbooked train is still an idea (a candidate), not a to-do.
     toBook: [],
@@ -741,4 +745,61 @@ Deno.test("web-api view: refused edits explain that an editing member may change
   assertStringIncludes(API_ERROR_HINTS.forbidden!, "編集できる");
   // A view-only member can still fix the policy; the hint must not send them to a proposal for that.
   assertStringIncludes(API_ERROR_HINTS.forbidden!, "見るだけの共有で直せるのはキャンセル規定");
+});
+
+Deno.test("view: two rooms of one inn overlap from the first night to the morning they leave", () => {
+  const room = (id: string) =>
+    row({
+      id,
+      kind: "stay",
+      service: "湖畔の宿",
+      status: "confirmed",
+      startsAt: "2026-12-19T06:00:00.000Z",
+      endsAt: "2026-12-21T01:00:00.000Z",
+    });
+  const [o] = summarizeOverlaps([room("A"), room("B")], NOW);
+  assertEquals([o?.from, o?.to], ["2026-12-19", "2026-12-21"]);
+});
+
+Deno.test("view: a to-book row with no time shows only its date", () => {
+  const out = summarizeTrips([
+    row({
+      id: "T",
+      trip: "別府",
+      status: "confirmed",
+      booked: false,
+      timeTentative: true,
+      startsAt: "2026-12-19T00:00:00+09:00",
+    }),
+  ]);
+  assertEquals(out[0]?.toBook[0]?.startsAt, "2026-12-19");
+});
+
+Deno.test("view: a name with | or full-width | still gives the day", () => {
+  for (const service of ["A|B", "A｜B"]) {
+    const dup = findPossibleDuplicates([row({ id: "1", service }), row({ id: "2", service })]);
+    assertEquals(dup[0]?.day, "2026-12-20");
+  }
+});
+
+Deno.test("view: hidden counts only what the trip / date filter kept", () => {
+  const rows = [
+    row({ id: "A", trip: "別府" }),
+    row({ id: "B", trip: "沖縄", status: "cancelled" }),
+    row({ id: "C", trip: "沖縄", startsAt: "2026-10-01T10:00:00.000Z" }),
+  ];
+  const out = presentList(rows, listFilterSchema.parse({ trip: "別府" }), NOW);
+  assertEquals(out.hidden, { finished: 0, cancelled: 0 });
+});
+
+Deno.test("view: a confirmed row with no price is not counted as 0 yen", () => {
+  const rs = (amount: number | null) => [
+    row({ id: "A", trip: "別府", status: "confirmed", amount }),
+  ];
+  const none = summarizeTrips(rs(null))[0]!;
+  assertEquals([none.confirmedYen, none.confirmedAmountUnknown], [null, 1]);
+  const some = summarizeTrips(
+    [...rs(5000), row({ id: "B", trip: "別府", status: "confirmed", amount: null })],
+  )[0]!;
+  assertEquals([some.confirmedYen, some.confirmedAmountUnknown], [5000, 1]);
 });

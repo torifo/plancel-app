@@ -399,17 +399,25 @@ export async function setUid(
   userId: string,
   uid: string,
   ids: AuthIds,
+  displayName?: string | null,
 ): Promise<boolean> {
-  const cur = await getUser(kv, userId);
-  if (cur === null) return false;
-  if (cur.uid === uid) return true;
-  const key = [BY_UID, uid];
-  const tx = kv.atomic()
-    .check({ key, versionstamp: null }) // fails when someone owns this uid
-    .set(key, userId)
-    .set([USER, userId], { ...cur, uid, updated_at: ids.nowIso() });
-  if (cur.uid !== null) tx.delete([BY_UID, cur.uid]);
-  return (await tx.commit()).ok;
+  const entry = await kv.get([USER, userId]);
+  const parsed = webUserSchema.safeParse(entry.value);
+  if (!parsed.success) return false;
+  const cur = parsed.data;
+  if (cur.uid === uid && displayName === undefined) return true;
+  const tx = kv.atomic().check(entry);
+  if (cur.uid !== uid) {
+    const key = [BY_UID, uid];
+    tx.check({ key, versionstamp: null }).set(key, userId);
+    if (cur.uid !== null) tx.delete([BY_UID, cur.uid]);
+  }
+  return (await tx.set(entry.key, {
+    ...cur,
+    uid,
+    ...(displayName !== undefined ? { displayName } : {}),
+    updated_at: ids.nowIso(),
+  }).commit()).ok;
 }
 
 /** Registers an additional login address. False when the address is taken. */

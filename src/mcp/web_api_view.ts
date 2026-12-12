@@ -15,7 +15,9 @@ import { isFinished } from "../web/lifecycle.ts";
 import {
   classifyAlternatives,
   classifyRide,
+  dateOf,
   findOverlaps,
+  nightsOf,
   type OverlapMode,
   partySize,
 } from "../web/overlap.ts";
@@ -285,8 +287,10 @@ export interface TripSummary {
   /** First and last day of the trip's reservations (JST dates). */
   from: string | null;
   to: string | null;
-  /** Money in confirmed reservations. */
-  confirmedYen: number;
+  /** Known confirmed subtotal; null when every confirmed price is missing. */
+  confirmedYen: number | null;
+  /** How many confirmed prices are missing from both subtotals. */
+  confirmedAmountUnknown: number;
   /**
    * Confirmed, plus the most the undecided rest could add: every candidate on
    * its own, and of each undecided plan only its dearest alternative.
@@ -324,10 +328,9 @@ export function summarizeTrips(
       v == null ? null : toInstantOrNull(v)?.epochMilliseconds ?? null
     ).filter((ms): ms is number => ms !== null);
     const day = (ms: number) => jstOfMs(ms).slice(0, 10);
-    const confirmedYen = rs.filter((r) => r.status === "confirmed").reduce(
-      (sum, r) => sum + (r.amount ?? 0),
-      0,
-    );
+    const confirmed = rs.filter((r) => r.status === "confirmed");
+    const amounts = confirmed.flatMap((r) => r.amount == null ? [] : [r.amount]);
+    const confirmedSubtotal = amounts.reduce((sum, amount) => sum + amount, 0);
     const open = rs.filter((r) => r.status === "candidate");
     const settledPlans = new Set(
       rs.filter((r) => r.status === "confirmed" && r.plan !== null).map((r) => r.plan),
@@ -348,16 +351,17 @@ export function summarizeTrips(
       count: rs.length,
       from: days.length ? day(Math.min(...days)) : null,
       to: days.length ? day(Math.max(...days)) : null,
-      confirmedYen,
-      expectedYen: confirmedYen + solo + [...dearest.values()].reduce((a, b) => a + b, 0),
+      confirmedYen: confirmed.length > 0 && amounts.length === 0 ? null : confirmedSubtotal,
+      confirmedAmountUnknown: confirmed.length - amounts.length,
+      expectedYen: confirmedSubtotal + solo + [...dearest.values()].reduce((a, b) => a + b, 0),
       toBook: rs.filter((r) => r.status === "confirmed" && r.booked === false)
         .map((r) => ({ r, at: toInstantOrNull(r.startsAt)?.epochMilliseconds ?? Infinity }))
         .sort((a, b) => a.at - b.at)
-        .map(({ r, at }) => ({
+        .map(({ r }) => ({
           id: r.id,
           service: r.service,
           kind: r.kind ?? null,
-          startsAt: Number.isFinite(at) ? jstOfMs(at) : r.startsAt,
+          startsAt: shownStart(r),
           opensAt: r.opensAt == null ? null : jst(r.opensAt),
           owner: r.shared?.ownerDisplayName ?? null,
         })),
@@ -386,7 +390,7 @@ export function findPossibleDuplicates(rows: ApiReservation[]): PossibleDuplicat
   }
   return [...groups.entries()].filter(([, rs]) => rs.length > 1).map(([k, rs]) => ({
     service: rs[0]!.service,
-    day: k.split("|")[1]!,
+    day: k.slice(k.lastIndexOf("|") + 1),
     ids: rs.map((r) => r.id),
     sharedBy: [...new Set(rs.flatMap((r) => r.shared ? [r.shared.ownerDisplayName] : []))],
   }));
@@ -538,9 +542,15 @@ export function summarizeOverlaps(
     // same booking number twice is a warning to compare, like rides at the same
     // hour (owner 2026-11-13: 「人数以上だったり時間が被ってたりしたら警告が出る
     // 比較対象になる」).
-    out.push(summarize(kind, d.day, d.day, members.map((r) => r.id), true));
+    const mornings = kind === "stay" ? members.flatMap((r) => nightsOf(r)?.[1] ?? []) : [];
+    const to = mornings.length > 0 ? dateOf(Math.max(...mornings)) : d.day;
+    out.push(summarize(kind, d.day, to, members.map((r) => r.id), true));
   }
   return out;
+}
+
+function shownStart(r: ApiReservation): string {
+  return timeUnknown(r) ? jst(r.startsAt).slice(0, 10) : jst(r.startsAt);
 }
 
 export function presentReservation(r: ApiReservation, nowMs: number): ModelReservation {
@@ -553,7 +563,7 @@ export function presentReservation(r: ApiReservation, nowMs: number): ModelReser
     plan: r.plan,
     status: r.status,
     // Only the day is known → show the day, not a 0:00 that was never said.
-    startsAt: timeUnknown(r) ? jst(r.startsAt).slice(0, 10) : jst(r.startsAt),
+    startsAt: shownStart(r),
     // `== null`: a row mirrored before the field existed has no `endsAt` at all,
     // and `undefined` would drop the key from the JSON the model reads.
     endsAt: r.endsAt == null ? null : jstEnd(r.endsAt),
@@ -676,19 +686,6 @@ export function presentList(
   const shownRows: ApiReservation[] = [];
   const hidden = { finished: 0, cancelled: 0 };
   for (const r of rows) {
-    if (f.status !== undefined) {
-      if (!f.status.includes(r.status)) continue;
-    } else if (r.status === "cancelled") {
-      hidden.cancelled++;
-      continue;
-    }
-    const v = presentReservation(r, nowMs);
-    // Over is over whatever status was asked for: a status filter used to bring
-    // September's rows back into a December list (found 2026-11-11).
-    if (v.finished && !f.includeFinished) {
-      hidden.finished++;
-      continue;
-    }
     const startMs = toInstantOrNull(r.startsAt)?.epochMilliseconds ?? null;
     if (fromMs !== null && (startMs === null || startMs < fromMs)) continue;
     if (toMs !== null && (startMs === null || startMs > toMs)) continue;
@@ -710,6 +707,19 @@ export function presentList(
       continue;
     }
     if (trip !== null && foldName(r.trip ?? "") !== trip) continue;
+    if (f.status !== undefined) {
+      if (!f.status.includes(r.status)) continue;
+    } else if (r.status === "cancelled") {
+      hidden.cancelled++;
+      continue;
+    }
+    const v = presentReservation(r, nowMs);
+    // Over is over whatever status was asked for: a status filter used to bring
+    // September's rows back into a December list (found 2026-11-11).
+    if (v.finished && !f.includeFinished) {
+      hidden.finished++;
+      continue;
+    }
     out.push(v);
     shownRows.push(r);
   }

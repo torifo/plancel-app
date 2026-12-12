@@ -370,6 +370,7 @@ async function handleMessage(
       await deps.client.reply(replyToken, [registered.message]);
       return "registered";
     }
+    await deps.ctx.store.putParseJob({ ...job, status: "needs_review" });
     await deps.client.reply(replyToken, [missingMessage(job)]);
     return "needs_review";
   }

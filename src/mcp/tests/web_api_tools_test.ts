@@ -969,3 +969,19 @@ Deno.test("web-api MCP: the tools ask for a source instead of saying never to fi
     assertStringIncludes(tpl.description!, "確かめていない");
   });
 });
+
+Deno.test("web-api MCP: bookings with the same ref are said to look like a re-entry, not separate parts", async () => {
+  const { fetchFn } = fakeApi();
+  await withClient(fetchFn, async (client) => {
+    const res = await client.callTool({
+      name: "create_reservation",
+      arguments: {
+        service: "JAL665",
+        kind: "flight",
+        startsAt: "2026-12-19T12:05:00+09:00",
+        bookings: [{ people: 2, ref: "ABC123" }, { people: 3, ref: "abc123" }],
+      },
+    });
+    assertStringIncludes(JSON.stringify(res.content), "入れ直した重なりに見えます");
+  });
+});

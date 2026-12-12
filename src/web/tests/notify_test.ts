@@ -730,3 +730,31 @@ Deno.test("notices: one bundled message per user, sent once, retried after a fai
     kv.close();
   }
 });
+
+Deno.test("notices: one user's failure does not stop the next user", async () => {
+  const kv = await Deno.openKv(":memory:");
+  try {
+    const ids = makeAuthIds();
+    const a = await getOrCreateUserByEmail(kv, "a@x.jp", ids);
+    const b = await getOrCreateUserByEmail(kv, "b@x.jp", ids);
+    await queueNotice(kv, a.id, "01", "A の通知");
+    await queueNotice(kv, b.id, "01", "B の通知");
+    const broken = new Proxy(kv, {
+      get(t, p) {
+        if (p === "list") {
+          return (sel: { prefix?: Deno.KvKey }, o?: Deno.KvListOptions) => {
+            if (sel.prefix?.[1] === a.id) throw new Error("kv list failed");
+            return t.list(sel as Deno.KvListSelector, o);
+          };
+        }
+        const v = Reflect.get(t, p);
+        return typeof v === "function" ? v.bind(t) : v;
+      },
+    });
+    const sent: Sent[] = [];
+    assertEquals(await sweepNotices(makeDeps(broken, sent)), 1);
+    assertEquals(sent.map((s) => s.email), ["b@x.jp"]);
+  } finally {
+    kv.close();
+  }
+});

@@ -637,7 +637,10 @@ export async function applyWebAction(
     if (r === null) return text(STALE);
     await logAs(id, "cancelled");
     deps.onMutate?.(owner, id);
-    const settled = await settleLastInPlan(deps.kv, ledger, r.plan, deps.ids, owner.id);
+    const live = before.status === "candidate" || before.status === "confirmed";
+    const settled = live
+      ? await settleLastInPlan(deps.kv, ledger, r.plan, deps.ids, owner.id)
+      : null;
     if (settled !== null) {
       await logAs(settled.id, "confirmed", "残りが1つになったので決定");
       deps.onMutate?.(owner, settled.id);
@@ -749,11 +752,21 @@ export async function applyPolicyChoice(
     deps.kv,
     owner.ledgerId,
     id,
-    { policy: choice },
+    { policy: choice, onlyIfPolicyUnknown: true },
     deps.ids,
     owner.id,
   );
-  if (r === null) return text(STALE);
+  if (r === null) {
+    const current = await getReservation(deps.kv, owner.ledgerId, id);
+    return text(current && current.policy !== "unknown" ? "すでに規定が入っています" : STALE);
+  }
+  await appendLog(deps.kv, owner.ledgerId, id, {
+    what: "policy_set",
+    at: deps.ids.nowIso(),
+    by: owner.id,
+    byName: displayLabel(owner),
+    note: describePolicy(r.policy),
+  });
   deps.onMutate?.(owner, id);
 
   // 金額未登録なら最大キャンセル料は ¥0 としか出せないので、黙っておく。

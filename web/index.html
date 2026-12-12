@@ -3766,7 +3766,7 @@
         </div>
         <aside class="railcol">
           <div class="rail-head">
-            <span class="stamp">要処理</span>
+            <span class="stamp">今日</span>
             <span>今日やること</span>
             <span class="cnt" id="todoCount">読み込み中</span>
           </div>
@@ -4014,7 +4014,7 @@
               <ul class="help-ways">
                 <li><b>不明（あとで）</b>：わからないうちはこれ。帯が斜線になり、「今日やること」に補完のお願いが並びます。</li>
                 <li><b>いつでも無料</b>・<b>前日まで無料</b>：よくある2つはボタン1つで入ります。</li>
-                <li><b>期限つき（日数で指定）</b>：「無料でキャンセルできるのは〇日前まで」を入れ、途中で料率が変わるなら「＋段階を足す」で足します。例：7日前まで無料→3日前まで30％→当日100％。入力の下に、できあがった規定が文章で出ます。</li>
+                <li><b>期限つき（日数・時間で指定）</b>：「無料でキャンセルできるのは〇日前まで」を入れ、途中で料率が変わるなら「＋段階を足す」で足します。例：7日前まで無料→3日前まで30％→当日100％。入力の下に、できあがった規定が文章で出ます。</li>
               </ul>
               <p class="help-p">同じ宿・同じ店をまた予約するなら、登録のときに「この規定を『◯◯』の既定として保存する」にチェックを入れてください。次に同じ施設名を入れた時点で、その<b>施設ごとの既定</b>が自動で入ります。保存した既定は、マイページの「施設ごとのキャンセル規定（既定）」で一覧・削除できます。</p>
               <p class="help-p">飛行機は「運賃・料金プラン」で JAL の運賃（例：JAL スペシャルセイバー）を選ぶと、その運賃の規定が入ります。JAL が規定を変えたときは、直して「この規定を『運賃名』の既定として保存する」にチェックを入れれば、次からそちらが入ります。</p>
@@ -4189,7 +4189,7 @@
           <button type="button" class="pol-mode" data-pol="unknown">不明（あとで）</button>
           <button type="button" class="pol-mode" data-pol="none">いつでも無料</button>
           <button type="button" class="pol-mode" data-pol="free24">前日まで無料</button>
-          <button type="button" class="pol-mode" data-pol="custom">期限つき（日数で指定）</button>
+          <button type="button" class="pol-mode" data-pol="custom">期限つき（日数・時間で指定）</button>
         </div>
         <div class="pol-body" id="polBody">
           <div class="pol-line">
@@ -4703,7 +4703,7 @@
         (j.reservations || []).map((r) => [r.id, r.updated_at, r.status, (r.log || []).length, r.suggestion ? r.suggestion.at : ""])
           .sort(),
         j.trips || [],
-        (j.tripShares || []).map((t) => [t.name, t.people.length]),
+        (j.tripShares || []).map((t) => [t.name, t.people.map((p) => p.userId + ":" + p.role).sort()]), // 誰と・どの役目か（人数だけだと入れ替えに気づけない）
         (j.gone || []).length,
         (j.todoOff || []).map((t) => t.key),
       ]);
@@ -4744,7 +4744,7 @@
       "missing x-plancel-token": "台帳を特定できませんでした。ページを再読み込みしてください。",
       "rate limited": "続けて操作されました。しばらく待ってから、もう一度お試しください。",
       capacity: "ただいま新しい登録の受け付けを止めています。",
-      bad_credentials: "メールアドレスかパスワードが違います。",
+      bad_credentials: "メールアドレス（またはユーザーID）かパスワードが違います。",
       email_taken: "そのメールアドレスは、すでに使われています。",
       uid_taken: "そのユーザーIDは、すでに使われています。",
       uid_reserved: "そのユーザーIDは使えません。別のものをお選びください。",
@@ -5056,6 +5056,9 @@
     // まだ予約していない案（r.booked === false）には、取り消すものが無い。期限も
     // 最大キャンセル料も数えない（2026-11-12）。
     const unbooked = (r) => r.booked === false;
+    // 家族の予約で、その場で消せるのはまだ予約も決定もしていない候補だけ。決めた予約は、比べる相手がいれば聞き、いなければ残す（本人 2026-12-12）。
+    const ideaOnly = (r) => unbooked(r) && r.status === "candidate";
+    const hasRival = (r) => units.some((u) => u.type === "alt" && u.live.length >= 2 && u.mode !== "split" && u.live.some((x) => x.id === r.id));
     // 同じ予約かもしれない組: 同じ名前（空白・全角半角・大小は同一視）で同じ日。自分の
     // ものと共有されたものをまたいで探す。知らせるだけで、登録や確定は止めない
     // （オーナー 2026-11-12）。render() が毎回作り直し、rowHtml が読む。
@@ -5196,16 +5199,22 @@
       const fold = (t) => String(t || "").normalize("NFKC").toLowerCase().replace(/\s+/g, "");
       const dayOf = (ms) => Math.floor((ms + 9 * 3600000) / 86400000);
       const slots = new Map();
-      const seenRefs = new Set();
+      const peopleByRef = new Map();
       for (const r of tripRows) {
         if ((r.status !== "candidate" && r.status !== "confirmed") || r.people == null) continue;
         const at = r.startsAt === undefined ? NaN : Date.parse(r.startsAt);
         const key = r.service !== undefined && !Number.isNaN(at) ? `${fold(r.service)}|${dayOf(at)}` : `#${r.id}`;
         // 同じ予約番号の入れ直しは1件の予約で、人数を足さない（サーバと同じ）。
         const ref = fold(r.ref);
-        if (ref !== "" && seenRefs.has(`${key}|${ref}`)) continue;
-        if (ref !== "") seenRefs.add(`${key}|${ref}`);
-        slots.set(key, (slots.get(key) || 0) + r.people);
+        let added = r.people;
+        if (ref !== "") {
+          const refKey = JSON.stringify([key, ref]);
+          const previous = peopleByRef.get(refKey) || 0;
+          if (r.people <= previous) continue;
+          peopleByRef.set(refKey, r.people);
+          added -= previous;
+        }
+        slots.set(key, (slots.get(key) || 0) + added);
       }
       return slots.size > 0
         ? { party: Math.max(...slots.values()), inferred: true }
@@ -5425,13 +5434,13 @@
           )
           : [];
         if (sib.length) {
-          lines.push(`同じ組「${win.plan}」のほかの ${sib.length}件も外れます（予約済みはキャンセルの連絡が要ります）。`);
+          lines.push(`同じ候補グループ「${win.plan}」のほかの ${sib.length}件も外れます（予約済みはキャンセルの連絡が要ります）。`);
         }
       }
       for (const r of losers) {
         if (r.shared) {
           changes++;
-          lines.push(unbooked(r)
+          lines.push(ideaOnly(r)
             ? `「${r.service}」は候補から消えます（${r.shared.ownerDisplayName} さんの台帳からも消え、知らせが届きます）。`
             : `「${r.service}」は ${r.shared.ownerDisplayName} さんの予約です。「キャンセルでどう？」と聞きます（予約はまだ変わりません）。`);
         } else if (unbooked(r)) {
@@ -5538,11 +5547,11 @@
           const leftNote = `<span class="sub">外すと残り${left}人分${
             lack > 0 ? `（<b class="short">${lack}人分足りなくなる</b>）` : ""
           }</span>`;
-          if (viewingDemo) return cell("foot", leftNote);
+          if (viewingDemo || (ME && ME.viewOnly)) return cell("foot", leftNote);
           return cell(
             "foot",
             `<button class="rowbtn" data-drop="${r.id}">${
-              r.shared ? (unbooked(r) ? "候補から消す" : "キャンセルでどう？と聞く") : "これを外す"
+              r.shared ? (ideaOnly(r) ? "候補から消す" : "キャンセルでどう？と聞く") : "これを外す"
             }</button>${leftNote}`,
           );
         }
@@ -5663,18 +5672,26 @@
         b.onclick = () => {
           const r = members.find((x) => x.id === b.dataset.drop);
           if (!r) return;
+          if (r.shared) {
+            // 家族の予約は理由（任意）を添えて。一緒に行く人たちに理由つきで届く。
+            closeAll();
+            return openSheet({
+              title: `「${r.service}」`,
+              lead: ideaOnly(r)
+                ? `候補から消すと、家族みんなの台帳から消え、${r.shared.ownerDisplayName}さんたちに知らせが届きます。`
+                : `${r.shared.ownerDisplayName}さんに「キャンセルでどう？」と聞きます。予約はまだ変わりません。`,
+              options: [{ value: "drop", label: ideaOnly(r) ? "候補から消す" : "キャンセルでどう？と聞く", note: true, ph: "例: 別の候補にするつもりなので" }],
+              noteHint: "一緒に行く家族に、理由として届きます。",
+              run: (_v, note) => dropShared([r], note),
+            });
+          }
           const ok = confirm(
-            r.shared
-              ? (unbooked(r)
-                ? `「${r.service}」を候補から消します。家族みんなの台帳から消え、${r.shared.ownerDisplayName} さんに知らせが届きます。よろしいですか？`
-                : `「${r.service}」について ${r.shared.ownerDisplayName} さんに「キャンセルでどう？」と聞きます。予約はまだ変わりません。よろしいですか？`)
-              : unbooked(r)
+            unbooked(r)
               ? `「${r.service}」を見送りにします。よろしいですか？`
               : `「${r.service}」を外して「要キャンセル」にします。キャンセルの連絡はご自分でお願いします。よろしいですか？`,
           );
           if (!ok) return;
           closeAll();
-          if (r.shared) return dropShared([r], null);
           act("POST", `/api/reservations/${r.id}/drop`, { from: r.status });
         }
       );
@@ -5687,8 +5704,8 @@
           closeAll();
           act("POST", `/api/reservations/${win.id}/choose`, { over: losers.map((r) => r.id) }).then((res) => {
             const ns = res?.needsOwner || [];
-            const owner = losers.find((r) => r.shared)?.shared.ownerDisplayName;
-            sharedSnack(owner, ns.filter((n) => n.removed).length, ns.filter((n) => n.need === "cancel" && n.suggested).length);
+            const asked = ns.filter((n) => n.need === "cancel" && n.suggested);
+            sharedSnack([...new Set(asked.map((n) => n.ownerDisplayName))].join("さん・"), ns.filter((n) => n.removed).length, asked.length);
           });
         }
       );
@@ -5698,13 +5715,14 @@
     // 何が起きたかは返ってきた中身どおりに言う（押しても何も起きなかったと思われないように）。
     async function dropShared(rows, note) {
       let removed = 0, asked = 0;
+      const owners = new Set(); // 聞いた相手が複数なら全員の名前を出す
       for (const r of rows) {
         const res = await api("POST", `/api/reservations/${r.id}/drop`, { reason: note, from: r.status }).catch((e) => (failed(e), null));
         if (res?.removed) removed++;
-        else if (res?.suggested) asked++;
+        else if (res?.suggested) (asked++, owners.add(r.shared?.ownerDisplayName));
       }
       await refresh();
-      sharedSnack(rows[0]?.shared?.ownerDisplayName, removed, asked);
+      sharedSnack([...owners].join("さん・"), removed, asked);
     }
     function sharedSnack(owner, removed, asked) {
       const parts = [
@@ -6179,10 +6197,11 @@
           const b2 = fmtDate(Math.max(...ends, ...starts));
           span = a2 === b2 ? a2 : `${a2}〜${b2}`;
         }
-        let confirmedYen = 0, expectYen = 0;
+        let confirmedYen = 0, expectYen = 0, confirmedUnknown = 0;
         for (const u of us) {
           const conf = u.rows.filter((r) => r.status === "confirmed");
           confirmedYen += conf.reduce((n, r) => n + (r.amount || 0), 0);
+          confirmedUnknown += conf.filter((r) => r.amount == null).length;
           const cands = u.rows.filter((r) => r.status === "candidate");
           // 分けて取った予約と、人数より多い予約は、いま持っている分を全部足す。
           if (u.type === "single" || u.mode === "split" || u.mode === "over") {
@@ -6197,7 +6216,9 @@
         const lossYen = rows.reduce((n, r) => n + maxLoss(r), 0);
         const lossUnknownN = rows.filter(lossUnknown).length;
         // 項目ごとにまとめて折り返す（「最大キャン／セル料」と語の途中で切れないように）。
-        const money = `<span class="nobr">確定 ${yen(confirmedYen)}</span>` +
+        // 金額が空の確定は 0円として足さず、件数で添える（「確定 ¥0」と言わない）。
+        const money = `<span class="nobr">確定 ${confirmedYen > 0 || !confirmedUnknown ? yen(confirmedYen) : "金額未定"}</span>` +
+          (confirmedYen > 0 && confirmedUnknown ? `<span class="nobr">（ほか${confirmedUnknown}件は金額未定）</span>` : "") +
           (expectYen > confirmedYen ? ` · <span class="nobr">見込み ${yen(expectYen)}</span>` : "") +
           (lossYen > 0 || lossUnknownN
             ? ` · <span class="nobr">最大キャンセル料 ${lossYen > 0 ? yen(lossYen) : "不明"}</span>` +
@@ -6220,7 +6241,7 @@
         ].filter(Boolean).join(" · ");
         const tp = tripParty(t, rows);
         const who = tp.party === null ? "人数未設定" : `${tp.party}人${tp.inferred ? "（推定）" : ""}`;
-        const whoBtn = viewingDemo ? "" : `<button class="rowbtn" data-trip-people="${esc(t)}">人数</button>`;
+        const whoBtn = viewingDemo || (ME && ME.viewOnly) ? "" : `<button class="rowbtn" data-trip-people="${esc(t)}">人数</button>`;
         const ts = tripShareOf(t);
         const shareBtn = viewingDemo || !ME || ME.viewOnly
           ? ""
@@ -6293,7 +6314,7 @@
         // 「終わった予約は下にあります」と書くと、無いものを案内してしまう。
         const below = finished.length
           ? (cancelled.length ? "終わった予約とキャンセル済み・見送り" : "終わった予約")
-          : (cancelled.length ? "キャンセル済み・見送り" : "削除された共有の予約");
+          : (cancelled.length ? "キャンセル済み・見送り" : "家族が消した予約");
         list.innerHTML =
           `<div class="empty"><h3>これからの予約はありません</h3><p class="hint" style="margin-bottom:0">${below}は下の履歴に残っています。新しい予約は右下の「＋」から登録できます。</p></div>`;
       }
@@ -6440,9 +6461,11 @@
           const by = r.suggestion.byName;
           const ok = confirm(
             r.suggestion.action === "confirm"
-              ? `「${r.service}」に決めます。同じ組のほかの候補は外れます。よろしいですか？`
-              : unbooked(r)
+              ? `「${r.service}」に決めます。同じ候補グループのほかの候補は外れます。よろしいですか？`
+              : ideaOnly(r)
               ? `「${r.service}」を候補から消します。家族みんなの台帳から消え、${by}さんにも知らせが届きます。よろしいですか？`
+              : unbooked(r)
+              ? `「${r.service}」を見送りにします。まだ予約していないので、連絡は要りません。よろしいですか？`
               : `「${r.service}」をキャンセルすることにします。予約先へのキャンセルの連絡はご自分で。連絡したら「✓ キャンセルの連絡をした」を押してください。よろしいですか？`,
           );
           if (ok) act("POST", `/api/reservations/${r.id}/suggest/accept`, { at: r.suggestion.at });
@@ -6455,7 +6478,7 @@
           openSheet({
             title: `「${r.service}」を候補から消す`,
             lead: `家族みんなの台帳から消え、${r.shared.ownerDisplayName}さんたちに「消しました」と届きます。`,
-            options: [{ value: "go", label: "候補から消す", desc: "ひとこと書くと一緒に届き、消した記録に残ります", note: true, go: "消す" }],
+            options: [{ value: "go", label: "候補から消す", desc: "ひとこと書くと一緒に届き、消した記録に残ります", note: true, go: "消す", ph: "例: 別の候補にするつもりなので" }],
             noteHint: "共有している家族にも見えます。",
             run: (_v, note) =>
               act("DELETE", `/api/reservations/${r.id}`, { reason: note })
@@ -6757,7 +6780,7 @@
         const label = a ? `◆${fmtDate(a.at)} まで` : (dl ? "今日中" : "早めに");
         const nowYen = feeNowYen(r, now);
         const ds = unknownPolicy(r)
-          ? "規定不明のため損失は未知"
+          ? "キャンセル規定が分からないので、かかる金額は分かりません"
           : (nowYen !== null
             ? `今なら ${yen(nowYen)} · 放置で最大 ${
               yen(maxLoss(r))
@@ -6812,7 +6835,7 @@
             }</b></div><div class="ds">${
               kept ? `${restNames}は要りますか？` : `${names} ${u.mode === "over" ? "からどれを外すか" : "から1つに"}`
             }</div><div class="btns">${
-              kept && !viewingDemo ? `<button class="rowbtn act" data-keep="decide:${esc(u.key)}">ほかを外す</button>` : ""
+              kept && !viewingDemo && !(ME && ME.viewOnly) ? `<button class="rowbtn act" data-keep="decide:${esc(u.key)}">ほかを外す</button>` : ""
             }<button class="rowbtn" data-compare="${esc(u.key)}">比べる</button></div></div>`;
           })(),
         );
@@ -6848,7 +6871,7 @@
         const pen = penaltyAfterFree(r);
         const after = a.pct === 0
           ? (pen ? `過ぎると最低 ${yen(pen)} かかります。` : "過ぎるとキャンセル料がかかります。")
-          : (a.next !== null ? `過ぎると${a.next}になります。` : "過ぎるとキャンセル料が上がります。");
+          : (a.next !== null ? `過ぎると${a.next}になります。` : "過ぎると予約の時刻になります。");
         pushTodo(
           { key: `decide1:${r.id}`, kind: "decide1", title: `${r.service} を決める`, r, deadlineMs: dl },
           `<div class="rail-item"><div class="lb">${
@@ -7038,7 +7061,7 @@
         const pen = penaltyAfterFree(r);
         const after = a.pct === 0
           ? (pen ? `過ぎると最低 ${yen(pen)} かかります。` : "過ぎるとキャンセル料がかかります。")
-          : (a.next !== null ? `過ぎると${a.next}になります。` : "過ぎるとキャンセル料が上がります。");
+          : (a.next !== null ? `過ぎると${a.next}になります。` : "過ぎると予約の時刻になります。");
         return `<div class="rail-item soft"><div class="lb lamp">${lb}</div><div class="tt"><b>${
           esc(r.service)
         }</b>を${a.pct === 0 ? "¥0" : cheapText(a)}で戻せるのは${fmtDate(dl)}まで</div><div class="ds">${after}それまでは何もしなくて大丈夫です。</div></div>`;
@@ -7251,10 +7274,10 @@
     // 家族からの提案に答えるボタン。開かなくても押せるよう、カードの見出し側に出す（本人 2026-12-10）。
     const askWords = (sg) => sg.action === "confirm" ? "これにしよう" : "キャンセルでどう？";
     function answerLabel(r) {
-      return r.suggestion.action === "confirm" ? "これに決める" : unbooked(r) ? "候補から消す" : "キャンセルすることにする";
+      return r.suggestion.action === "confirm" ? "これに決める" : ideaOnly(r) ? "候補から消す" : unbooked(r) ? "見送りにする" : "キャンセルすることにする";
     }
     function declineLabel(r) {
-      return r.suggestion.action === "confirm" ? "まだ決めない" : unbooked(r) ? "消さない" : "キャンセルしない";
+      return r.suggestion.action === "confirm" ? "まだ決めない" : ideaOnly(r) ? "消さない" : unbooked(r) ? "やめない" : "キャンセルしない";
     }
     function answerBtns(r) {
       if (!r.suggestion || r.shared || viewingDemo) return "";
@@ -7508,7 +7531,11 @@
           : "";
         const suggestBox = viewingDemo ? "" : r.status === "to_cancel"
           ? `<div class="sug-box"><span>${owner}さんがキャンセルすることにしています。予約先に連絡したら押します。</span>${doneBtn}</div>`
-          : !live ? "" : unbooked(r) && !sg
+          : !live ? "" : unbooked(r) && !sg && !ideaOnly(r)
+          ? (hasRival(r)
+            ? `<div class="sug-box"><span>${owner}さんが決めた予約です（まだ予約はしていません）。ほかの候補にしたいなら聞けます。${owner}さんに知らせが届きます。</span><button class="rowbtn" data-suggest="${r.id}" data-act="cancel">キャンセルでどう？と聞く</button></div>`
+            : `<div class="sug-box"><span>${owner}さんが決めた予約です（まだ予約はしていません）。変えたいときは${owner}さんに伝えてください。</span></div>`)
+          : unbooked(r) && !sg
           ? `<div class="sug-box"><span>まだ予約していない候補です。要らなければ消せます（家族みんなの台帳から消え、${owner}さんたちに知らせが届きます）。</span>${toldBtn}<button class="rowbtn" data-member-drop="${r.id}">候補から消す</button></div>`
           : sg
           ? `<div class="sug-box"><span>${
@@ -7644,6 +7671,7 @@
       const go = q("#tsh_go");
       go.disabled = !o;
       go.textContent = o ? (o.go || o.label) : "選んでください";
+      q("#tsh_note").placeholder = (o && o.ph) || "例: 当日の天気で決める";
       go.classList.toggle("danger", !!(o && o.danger));
     }
     q("#tsh_go").onclick = async () => {
@@ -7758,7 +7786,7 @@
           opts.push({
             value: "keep",
             label: `「${spec.kept.service}」のままにする`,
-            desc: "ほかの候補は外します（自分の予約済みはキャンセルすることに、予約していない候補は見送り。家族の予約は、予約していなければ消え、予約済みなら持ち主に聞きます）",
+            desc: "ほかの候補は外します（自分の予約済みはキャンセルすることに、予約していない候補は見送り。家族の予約は、まだの候補なら消え、決めた・予約した予約なら持ち主に聞きます）",
             note: true,
             go: "このままにする",
           });
@@ -7775,14 +7803,15 @@
           value: "drop",
           label: "いらなくなった",
           desc: r.shared
-            ? (unbooked(r)
+            ? (ideaOnly(r)
               ? `候補から消します（${r.shared.ownerDisplayName}さんに知らせが届きます）`
               : `${r.shared.ownerDisplayName}さんに「キャンセルでどう？」と聞きます`)
             : unbooked(r)
             ? "見送りにします。まだ予約していないので連絡は要りません"
             : "キャンセルすることにします。お店への連絡はご自分で",
           note: true,
-          go: r.shared ? (unbooked(r) ? "候補から消す" : "聞く") : "いらなくなったにする",
+          ph: r.shared ? "例: 別の候補にするつもりなので" : undefined,
+          go: r.shared ? (ideaOnly(r) ? "候補から消す" : "聞く") : "いらなくなったにする",
         });
         later(1);
       } else if (spec.kind === "short") {
@@ -8259,8 +8288,13 @@
       ) || null;
     }
     // 既定として保存する宛先: 知っている運賃ならその運賃、そうでなければ施設。
+    // 運賃の既定は飛行機のもの。宿の料金プランが運賃と同じ名前でも、保存先を運賃にしない。
+    const farePresetHere = () => {
+      const k = q("#f_kind").value;
+      return !k || k === "flight" ? findFarePreset(q("#f_fare").value) : null;
+    };
     const tplTarget = () => {
-      const f = findFarePreset(q("#f_fare").value);
+      const f = farePresetHere();
       return f ? f.label : tplFacility();
     };
     function applyFare() {
@@ -8294,7 +8328,7 @@
           : "");
       q("#tplSaveLabel").textContent = name === ""
         ? "この規定をこの施設の既定として保存する"
-        : findFarePreset(q("#f_fare").value)
+        : farePresetHere()
         ? `この規定を「${name}」の既定として保存する（以後、この運賃を選ぶとこの規定が入ります）`
         : `この規定を「${name}」の既定として保存する`;
       box.disabled = reason !== "";
@@ -8570,7 +8604,11 @@
     function syncNotesCount() {
       const n = q("#f_notes").value.trim().length;
       const el = q("#notesCount");
-      el.textContent = n > NOTES_MAX ? `${n}／${NOTES_MAX}字 — ${n - NOTES_MAX}字けずってください` : `${n}／${NOTES_MAX}字`;
+      // 前からの長いメモは、触らなければそのまま保存できる（送らない）。
+      const untouched = editingId && q("#f_notes").value.trim() === notesAtOpen;
+      el.textContent = n > NOTES_MAX
+        ? `${n}／${NOTES_MAX}字 — ${untouched ? "前からのメモなので、このまま保存できます" : `${n - NOTES_MAX}字けずってください`}`
+        : `${n}／${NOTES_MAX}字`;
       el.classList.toggle("over", n > NOTES_MAX);
     }
     q("#f_notes").addEventListener("input", syncNotesCount);
@@ -8826,7 +8864,11 @@
             // 規定の出典まで消していた（分けて取った行と同じ扱い）。
             ...(policyChanged ? { policy } : {}),
           });
-          if (wasCancelled) await api("POST", `/api/reservations/${editingId}/restore`);
+          // 開いている間にほかで戻されていたら、何もしない（記録に「戻した」を重ねない）。
+          if (wasCancelled) {
+            await api("POST", `/api/reservations/${editingId}/restore`, { from: "cancelled" })
+              .catch((e) => { if (!(e && e.status === 409)) throw e; });
+          }
         } else {
           const confirmed = [...document.getElementsByName("kind")].find((r) =>
             r.checked
@@ -8879,6 +8921,7 @@
               bookedBy,
               plan: null,
               notes: null,
+              opensAt, // 受付開始は1件目と同じ（同じ便・同じ宿）
               policy: sameFare(x) && !fixedFee(policy) ? policy : "unknown",
               confirmed: confirmedAll,
             });
@@ -8887,7 +8930,7 @@
       } catch (e) {
         // 共有予約を「閲覧のみ」で編集しようとしたときは 403 が返る（rowHtml は編集を
         // 出さないが、権限がその場で降格されることはある）。
-        failed(e, firstSaved ? "1件目は保存しましたが、分けて取った予約の保存に失敗しました。" : "保存できませんでした。");
+        failed(e, firstSaved ? "一部は保存しましたが、分けて取った予約のうち保存できなかったものがあります。開き直して確かめてください。" : "保存できませんでした。");
         if (firstSaved) refresh(); // 保存できた分は一覧に出す（知らせを閉じるとフォームも閉じる）
         return;
       }
@@ -8956,6 +8999,8 @@
           {
             text: res.reason === "unavailable"
               ? "いま読み取りの機能につながりませんでした。少し時間をおいてから、もう一度お試しください。急ぐときは、このまま手動で追加できます。"
+              : lastParseText === null // 写真のとき（本文を貼ったときだけ本文が残る）
+              ? "写真から読み取れませんでした。予約の画面がはっきり写った写真にするか、手動で追加してください。"
               : "読み取れませんでした。店名と日時がわかる形で貼り付けるか、手動で追加してください。",
             sample: lastParseText,
             then: openAdd,
@@ -9280,8 +9325,8 @@
           ? "予定を登録できませんでした。電波のよいところでもう一度お試しください。"
           : ok + "件の予定を登録しました。" +
           (tplHits > 0
-            ? `そのうち${tplHits}件は、前に保存した既定からキャンセル規定を入れました。残りは各予約の「編集」から入れられます。`
-            : "キャンセル規定は「不明」なので、各予約の「編集」から補完できます。") +
+            ? `そのうち${tplHits}件は、前に保存した既定からキャンセル規定を入れました。${tplHits < ok ? "残りは各予約の「編集」から入れられます。" : ""}`
+            : "キャンセル規定は「不明」なので、各予約の「編集」から入れられます。") +
           (fail > 0 ? `${fail}件は登録できませんでした。` : ""),
       );
     };
@@ -9330,7 +9375,7 @@
         return;
       }
       credCall("/auth/login", { email, password }, {
-        bad_credentials: "メールアドレスまたはパスワードが違います。",
+        bad_credentials: "メールアドレス（またはユーザーID）かパスワードが違います。",
         429: "試行回数の上限です。15分ほど待ってください。",
       });
     };
@@ -9661,7 +9706,7 @@
       googleLink.style.display = ME.google ? "none" : "inline";
       googleLink.textContent = ME.googleError === "reauth"
         ? "🔄 Google アカウントを再接続する"
-        : "🔗 Google アカウントを紐付ける";
+        : "🔗 Google アカウントと連携する";
       q("#p_linkStatus").textContent = ME.google
         ? (ME.hasPassword
           ? "✅ Google アカウント連携済み。Google またはメールアドレス＋パスワードでログインできます。"
@@ -9669,8 +9714,8 @@
         : (ME.googleError === "reauth"
           ? "Google アカウントの再接続が必要です。"
           : (ME.emailVerified
-            ? "Google 未連携。紐付けると Google でもログインできます。"
-            : "Google 未連携（このアカウントはメール登録のみ）。紐付けるとアカウントの本人確認も完了します。"));
+            ? "Google 未連携。連携すると Google でもログインできます。"
+            : "Google 未連携（このアカウントはメール登録のみ）。連携するとアカウントの本人確認も完了します。"));
       mailNote("");
       renderMailFeature();
       loadTemplates();
@@ -9966,7 +10011,7 @@
         return;
       }
       if (res.status === 409) {
-        pairNote("このコードはすでに決まっています。", "err");
+        pairNote("このコードは、もう承認か取り消しが済んでいます。PC の方でもう一度コードを出してください。", "err");
         hidePairBox();
         return;
       }
@@ -10397,7 +10442,8 @@
         if (x.kind === "deadline") {
           // 期限が日の終わりでない（当日の開始まで無料など）ときは時刻を出す。
           const dl = freeDeadline(r);
-          const at = dl && hm(dl + 1) ? `${hm(dl)} まで` : "この日まで";
+          const mid = dl && new Date(dl).getHours() === 0 && new Date(dl).getMinutes() === 0;
+          const at = dl && hm(dl + 1) ? `${hm(dl)} まで` : mid ? "0:00 まで（前の日いっぱい）" : "この日まで";
           return `<button type="button" class="cal-item" data-goto="${r.id}"><span class="cal-dl">◆</span><span class="what"><b>${
             esc(r.service)
           }</b> の無料キャンセル期限</span><span class="when">${at} ¥0</span></button>`;
@@ -10428,10 +10474,12 @@
     q("#calBack").onclick = () => setView("ledger");
     q("#calPrev").onclick = () => {
       calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1);
+      calSel = calKey(calMonth); // 前の月で選んだ日の一覧を残さない
       renderCalendar();
     };
     q("#calNext").onclick = () => {
       calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1);
+      calSel = calKey(calMonth);
       renderCalendar();
     };
     q("#calToday").onclick = () => {
@@ -10600,7 +10648,7 @@
         updateInstallButton();
         setPwaStatus(
           choice.outcome === "accepted"
-            ? "インストールしました。ホーム画面から開けます。"
+            ? "ホーム画面に追加しています。終わるとホーム画面から開けます。"
             : "インストールしませんでした。",
         );
         return;
@@ -10613,7 +10661,7 @@
     };
     q("#pwaUpdateBtn").onclick = async () => {
       if (!serviceWorkerRegistration) {
-        setPwaStatus("このブラウザではアプリ更新を利用できません。");
+        setPwaStatus(navigator.serviceWorker ? "まだ準備中です。少し待ってから、もう一度押してください。" : "このブラウザではアプリ更新を利用できません。");
         return;
       }
       if (serviceWorkerRegistration.waiting) {

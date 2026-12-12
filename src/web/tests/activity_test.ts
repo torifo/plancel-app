@@ -2,6 +2,7 @@ import { assertEquals } from "jsr:@std/assert@^1.0.19";
 import { handleWebApi } from "../api.ts";
 import { getOrCreateUserByEmail, updateUser, type WebUser } from "../users.ts";
 import { makeAuthIds } from "./users_test.ts";
+import { appendLog, getReservation, rewordOldProposalNotes } from "../store.ts";
 
 async function withKv(fn: (kv: Deno.Kv) => Promise<void>) {
   const kv = await Deno.openKv(":memory:");
@@ -91,13 +92,34 @@ Deno.test("log: a member's いらなくなった removes an unbooked idea and le
   await withKv(async (kv) => {
     const ids = makeAuthIds();
     const { owner, member, id } = await family(kv, ids, "viewer");
-    const res = await call(kv, ids, member, "POST", `/api/reservations/${id}/drop`, {
+    // What the owner decided, with nothing to choose it against, stays (owner 2026-12-12).
+    const kept = await call(kv, ids, member, "POST", `/api/reservations/${id}/drop`, {
       reason: "バスで行けるので不要",
+    });
+    assertEquals([kept.status, kept.body.error], [409, "decided"]);
+    assertEquals((await rows(kv, ids, owner)).reservations.some((x) => x.id === id), true);
+    // A rival at the same time makes it something to ask about instead.
+    await call(kv, ids, owner, "PATCH", `/api/reservations/${id}`, { kind: "train" });
+    const bus = await call(kv, ids, owner, "POST", "/api/reservations", {
+      service: "路線バス",
+      kind: "bus",
+      startsAt: "2026-12-19T15:00:00+09:00",
+      trip: "別府",
+      booked: false,
+    });
+    const idea = bus.body.reservation.id as string;
+    const asked = await call(kv, ids, member, "POST", `/api/reservations/${id}/drop`, {
+      reason: "バスにするので",
+    });
+    assertEquals(asked.body.suggested, true);
+    // An idea nobody decided on goes at once, with who and why.
+    const res = await call(kv, ids, member, "POST", `/api/reservations/${idea}/drop`, {
+      reason: "タイムズカーにするので",
     });
     assertEquals(res.body.removed, true);
     const after = await rows(kv, ids, owner);
-    assertEquals(after.reservations.some((x) => x.id === id), false);
-    assertEquals([after.gone[0]?.byName, after.gone[0]?.reason], ["父", "バスで行けるので不要"]);
+    assertEquals(after.reservations.some((x) => x.id === idea), false);
+    assertEquals([after.gone[0]?.byName, after.gone[0]?.reason], ["父", "タイムズカーにするので"]);
   });
 });
 
@@ -121,9 +143,10 @@ Deno.test("log: a booked one is asked about, and accepting turns it to_cancel wi
       action: "confirm",
     });
     assertEquals(swapped.status, 409);
-    await call(kv, ids, owner, "POST", `/api/reservations/${id}/suggest/accept`, {
+    const accepted = await call(kv, ids, owner, "POST", `/api/reservations/${id}/suggest/accept`, {
       at: r.suggestion!.at,
     });
+    assertEquals(accepted.body.reservation.log.at(-1).what, "accepted");
     r = (await rows(kv, ids, owner)).reservations.find((x) => x.id === id)!;
     assertEquals(r.status, "to_cancel");
     assertEquals([r.log.at(-1)?.what, r.log.at(-1)?.note], [
@@ -181,8 +204,17 @@ Deno.test("shared rows carry everything the member's screen shows: times, opensA
     const ids = makeAuthIds();
     const { owner, member, id } = await family(kv, ids);
     await call(kv, ids, owner, "PATCH", `/api/reservations/${id}`, {
+      kind: "train",
       endsAt: "2026-12-19T17:30:00+09:00",
       opensAt: "2026-12-05T17:30:00+09:00",
+    });
+    // A decided one can be asked about only when it has a rival (owner 2026-12-12).
+    await call(kv, ids, owner, "POST", "/api/reservations", {
+      service: "路線バス",
+      kind: "bus",
+      startsAt: "2026-12-19T15:00:00+09:00",
+      trip: "別府",
+      booked: false,
     });
     await call(kv, ids, member, "POST", `/api/reservations/${id}/suggest`, {
       action: "cancel",
@@ -196,5 +228,43 @@ Deno.test("shared rows carry everything the member's screen shows: times, opensA
     assertEquals(seen.suggestion.note, "レンタカーにする");
     assertEquals(seen.suggestion.mine, true);
     assertEquals(seen.log.map((e: { what: string }) => e.what), ["created", "proposed_cancel"]);
+  });
+});
+
+Deno.test("log: an old 「〜さんのキャンセルの提案」 note is reworded once, the way the family says it now", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const { owner, id } = await family(kv, ids);
+    await appendLog(kv, owner.ledgerId, id, {
+      at: "2026-12-12T08:41:37Z",
+      by: owner.id,
+      byName: "母",
+      what: "declined",
+      note: "@tomosaburoさんのキャンセルの提案",
+    });
+    assertEquals(await rewordOldProposalNotes(kv), 1);
+    const r = await getReservation(kv, owner.ledgerId, id);
+    assertEquals(r?.log?.at(-1)?.note, "@tomosaburoさん「キャンセルでどう？」");
+    assertEquals(await rewordOldProposalNotes(kv), 0);
+  });
+});
+
+Deno.test("log: the confirm response already carries the confirmed entry", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const { owner, id } = await family(kv, ids);
+    const draft = await call(kv, ids, owner, "POST", "/api/reservations", {
+      service: "案",
+      startsAt: "2026-12-19T15:00:00+09:00",
+    });
+    const res = await call(
+      kv,
+      ids,
+      owner,
+      "POST",
+      `/api/reservations/${draft.body.reservation.id}/confirm`,
+    );
+    assertEquals(res.body.reservation.log.at(-1).what, "confirmed");
+    assertEquals(typeof id, "string");
   });
 });

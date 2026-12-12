@@ -7,7 +7,7 @@ import type { ToolContext } from "../../mcp/context.ts";
 import { signLineBody } from "../signature.ts";
 import { handleLineWebhook, type LineWebhookDeps } from "../webhook.ts";
 import type { LineMessagingClient, LineQuickReplyItem, LineTextMessage } from "../types.ts";
-import type { LineWebDeps } from "../web-commands.ts";
+import { applyPolicyChoice, type LineWebDeps } from "../web-commands.ts";
 import type { CancellationPolicyOrUnknown } from "../../core/schema/mod.ts";
 import {
   cancelReservation,
@@ -211,6 +211,7 @@ Deno.test("webhook: missing required field -> asks ONLY for what is missing", as
   assertEquals(result.handled, ["needs_review"]);
   assertStringIncludes(replies[0]?.messages[0]?.text ?? "", "starts_at");
   assertEquals(await ctx.store.listReservations(), []);
+  assertEquals((await ctx.store.listParseJobs())[0]?.status, "needs_review");
 });
 
 Deno.test("webhook: all parsers fail -> failure reply, job recorded as failed", async () => {
@@ -1479,5 +1480,28 @@ Deno.test("webhook: legacy allowlist still gates an UNLINKED sender's postback",
     assertEquals(result.handled, ["ignored:not-allowed"]);
     assertEquals(replies.length, 0);
     assertEquals(mutated, []);
+  });
+});
+
+Deno.test("policy chip: a stale chip does not overwrite a policy set since, and a fresh one is logged", async () => {
+  await withKv(async (kv) => {
+    const { web, owner, webIds } = await makeWebDeps(kv);
+    const r = await createReservation(kv, owner.ledgerId, {
+      plan: null,
+      service: "宿",
+      startsAt: "2026-08-22T15:00:00+09:00",
+      endsAt: null,
+      amount: 40000,
+      location: null,
+      policy: "unknown",
+      confirmed: true,
+    }, webIds);
+    const first = await applyPolicyChoice(web, owner, r.id, "free24");
+    assertEquals(first.text.includes("すでに規定が入っています"), false);
+    assertEquals((await getReservation(kv, owner.ledgerId, r.id))?.log.at(-1)?.what, "policy_set");
+    const policy = (await getReservation(kv, owner.ledgerId, r.id))?.policy;
+    const stale = await applyPolicyChoice(web, owner, r.id, "staged");
+    assertEquals(stale.text, "すでに規定が入っています");
+    assertEquals((await getReservation(kv, owner.ledgerId, r.id))?.policy, policy);
   });
 });

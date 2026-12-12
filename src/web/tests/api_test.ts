@@ -1135,3 +1135,22 @@ Deno.test("web api: a past trip's confirmed reservation in a same-named group do
     assertEquals(b.status, "candidate");
   });
 });
+
+Deno.test("web api: a reservation dated today by date only gets no past_start warning", async () => {
+  await withKv(async (kv) => {
+    const ids = makeIds(); // now = 2026-07-16 09:00 JST
+    const today = await handleWebApi(
+      kv,
+      reqOf("POST", BASE, "t", { service: "宿", startsAt: "2026-07-16" }),
+      ids,
+    );
+    assertEquals(today.status, 201);
+    assertEquals((await today.json()).warning, undefined);
+    const yesterday = await handleWebApi(
+      kv,
+      reqOf("POST", BASE, "t", { service: "宿", startsAt: "2026-07-15" }),
+      ids,
+    );
+    assertEquals((await yesterday.json()).warning, "past_start");
+  });
+});

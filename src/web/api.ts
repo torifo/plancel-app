@@ -115,6 +115,8 @@ import {
   setMemberRole,
 } from "./sharing.ts";
 import { queueNotice } from "./notify.ts";
+import { isFinished } from "./lifecycle.ts";
+import { findOverlaps } from "./overlap.ts";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -150,10 +152,16 @@ export function isApiPath(pathname: string): boolean {
 function pastStartWarning(
   r: WebReservation,
   ids: WebIds,
+  raw: unknown,
 ): { warning?: "past_start"; hint?: string } {
   const start = toInstantOrNull(r.startsAt);
   if (start === null) return {};
-  if (start.epochMilliseconds >= Temporal.Instant.from(ids.nowIso()).epochMilliseconds) return {};
+  const now = Temporal.Instant.from(ids.nowIso());
+  if (Temporal.Instant.compare(start, now) >= 0) return {};
+  if (
+    isBareDate(raw, "startsAt") && start.toZonedDateTimeISO("Asia/Tokyo").toPlainDate()
+      .equals(now.toZonedDateTimeISO("Asia/Tokyo").toPlainDate())
+  ) return {};
   return {
     warning: "past_start",
     hint:
@@ -411,8 +419,35 @@ export async function handleWebApi(
     await settleLast(ledger, r.plan, ownerUser);
     return true;
   };
-  const isIdea = (r: WebReservation) =>
-    r.booked === false && (r.status === "candidate" || r.status === "confirmed");
+  // Only an idea nobody booked or decided on goes at once; a decided one is asked about, and kept when it has no rival (owner 2026-12-12).
+  const isIdea = (r: WebReservation) => r.booked === false && r.status === "candidate";
+  const decidedUnbooked = (r: WebReservation) => r.booked === false && r.status === "confirmed";
+  // A rival is another live one in its candidate group, or one that overlaps it (same night, same ride, same parking days).
+  const hasRival = async (ownerLedger: string, r: WebReservation) => {
+    const nowMs = Temporal.Instant.from(ids.nowIso()).epochMilliseconds;
+    const live = [
+      ...(await listReservations(kv, ownerLedger)),
+      ...(user !== null && user.ledgerId !== ownerLedger
+        ? await listReservations(kv, user.ledgerId)
+        : []),
+    ].filter((x) =>
+      (x.status === "candidate" || x.status === "confirmed") && !isFinished(x, nowMs)
+    );
+    if (r.plan !== null && live.some((x) => x.id !== r.id && x.plan === r.plan)) return true;
+    // Same name in the same group is split bookings of one ride or inn, used together: not a rival.
+    return findOverlaps(live).some((g) =>
+      g.ids.includes(r.id) && live.some((x) => g.ids.includes(x.id) && x.service !== r.service)
+    );
+  };
+  const keptDecided = (r: WebReservation, ownerUser: WebUser) =>
+    json({
+      error: "decided",
+      message: `「${r.service}」は${
+        displayLabel(ownerUser)
+      }さんが決めた予約で、ほかに候補が無いのでそのまま残します。変えたいときは${
+        displayLabel(ownerUser)
+      }さんに伝えてください`,
+    }, 409);
 
   const url = new URL(req.url);
   const parts = url.pathname.split("/").filter(Boolean); // ["api","reservations",id?,action?,sub?]
@@ -578,7 +613,7 @@ export async function handleWebApi(
         : r.policy !== "unknown"
         ? "template"
         : "unknown";
-      const past = pastStartWarning(r, ids);
+      const past = pastStartWarning(r, ids, raw);
       const settled = planAlreadyConfirmedWarning(outcome.planAlreadyConfirmed);
       // One `hint` string: several nudges can apply to the same reservation.
       const hints = [
@@ -703,11 +738,13 @@ export async function handleWebApi(
     return await memberGate(kv, user, id, "owner");
   }
   if (action === "cancel" && req.method === "POST") {
+    const was = (await getReservation(kv, token, id))?.status;
     const r = await cancelReservation(kv, token, id, ids, actor);
     if (r) {
       const logged = await logIt(token, id, "cancelled");
       mutated(r.id);
-      await settleLast(token, r.plan);
+      // Only a live one leaving the group settles it; re-cancelling an old one must not pick a later idea.
+      if (was === "candidate" || was === "confirmed") await settleLast(token, r.plan);
       return json({ reservation: logged ?? r });
     }
     // Any invited member records a cancellation they already made, and everyone else is told (owner 2026-12-10).
@@ -815,6 +852,11 @@ export async function handleWebApi(
       await removeIdea(ownerUser.ledgerId, ownerUser, theirs, reason);
       return json({ removed: true, owner: displayLabel(ownerUser) });
     }
+    if (
+      theirs !== null && decidedUnbooked(theirs) && !(await hasRival(ownerUser.ledgerId, theirs))
+    ) {
+      return keptDecided(theirs, ownerUser);
+    }
     const r = await setSuggestion(kv, ownerUser.ledgerId, id, {
       action: "cancel",
       byUserId: user.id,
@@ -880,9 +922,9 @@ export async function handleWebApi(
         throw error;
       }
       if (outcome === null) return json({ error: "not found" }, 404);
-      await logIt(token, id, "accepted", proposal);
+      const logged = await logIt(token, id, "accepted", proposal);
       mutated(id);
-      return json({ reservation: outcome.reservation, affected: outcome.affected });
+      return json({ reservation: logged ?? outcome.reservation, affected: outcome.affected });
     }
     if (sub !== undefined) return json({ error: "not found" }, 404);
     const own = await getReservation(kv, token, id);
@@ -930,6 +972,11 @@ export async function handleWebApi(
       if (share === null || ownerUser === null || user === null) {
         return json({ error: "not found" }, 404);
       }
+      const theirs = await getReservation(kv, ownerUser.ledgerId, id);
+      if (
+        parsed.data.action === "cancel" && theirs !== null && decidedUnbooked(theirs) &&
+        !(await hasRival(ownerUser.ledgerId, theirs))
+      ) return keptDecided(theirs, ownerUser);
       const r = await setSuggestion(kv, ownerUser.ledgerId, id, {
         action: parsed.data.action,
         byUserId: user.id,
@@ -997,6 +1044,9 @@ export async function handleWebApi(
     }
     const affected: AffectedReservation[] = [];
     let chosen = mine.get(id) ?? null;
+    const because = `「${
+      chosen?.service ?? sharedRows.find((x) => x.reservation.id === id)?.reservation.service ?? ""
+    }」にしたので`;
     if (chosen !== null && chosen.status !== "confirmed") {
       let outcome;
       try {
@@ -1008,9 +1058,8 @@ export async function handleWebApi(
         throw error;
       }
       if (outcome === null) return json({ error: "not found", id }, 404);
-      chosen = outcome.reservation;
+      chosen = (await logIt(token, id, "confirmed")) ?? outcome.reservation;
       affected.push(...outcome.affected);
-      await logIt(token, id, "confirmed");
       mutated(id);
     }
     // What is only shared with the caller is proposed to its owner instead of
@@ -1024,15 +1073,16 @@ export async function handleWebApi(
           ? await getReservation(kv, ownerUser.ledgerId, n.id)
           : null;
         if (theirs !== null && isIdea(theirs)) {
-          n.removed = await removeIdea(ownerUser.ledgerId, ownerUser, theirs, null);
+          n.removed = await removeIdea(ownerUser.ledgerId, ownerUser, theirs, because);
           continue;
         }
+        const note = n.need === "cancel" ? because : null;
         const done = await setSuggestion(kv, ownerUser.ledgerId, n.id, {
           action: n.need,
           byUserId: user.id,
           byName: displayLabel(user),
           at: ids.nowIso(),
-          note: null,
+          note,
           notifiedAt: null,
         });
         if (done !== null) {
@@ -1040,6 +1090,7 @@ export async function handleWebApi(
             ownerUser.ledgerId,
             n.id,
             n.need === "cancel" ? "proposed_cancel" : "proposed_confirm",
+            note,
           );
         }
         if (done !== null) {
@@ -1100,16 +1151,6 @@ export async function handleWebApi(
       if (parsed.data.startsAt !== undefined && parsed.data.timeTentative === undefined) {
         parsed.data.timeTentative = isBareDate(raw, "startsAt");
       }
-      // Naming a known fare on a reservation whose policy is unknown fills it,
-      // the same as on create. A policy given in the same edit wins.
-      if (parsed.data.fare != null && parsed.data.policy === undefined) {
-        const cur = await getReservation(kv, token, id);
-        const ownerLedger = cur !== null ? token : null;
-        if (cur !== null && cur.policy === "unknown" && ownerLedger !== null) {
-          const fp = await farePolicy(kv, ownerLedger, parsed.data.fare);
-          if (fp !== null) parsed.data.policy = fp.policy;
-        }
-      }
       let r: WebReservation | null;
       // An editor member's edit is applied to the OWNER's ledger (no copy is
       // made in the member's) and reports the owner so the same post-write
@@ -1126,6 +1167,12 @@ export async function handleWebApi(
         ledger = grant.ledger;
         prev = await getReservation(kv, ledger, id);
         if (prev === null) return json({ error: "not found" }, 404);
+      }
+      if (
+        parsed.data.fare != null && parsed.data.policy === undefined && prev.policy === "unknown"
+      ) {
+        const fp = await farePolicy(kv, ledger, parsed.data.fare);
+        if (fp !== null) parsed.data.policy = fp.policy;
       }
       // 「予約した」を押した人を、予約した人の欄が空なら入れる（誰に聞けばよいかが分かる）。
       const nowBooked = parsed.data.booked === true && prev.booked === false;
@@ -1157,7 +1204,7 @@ export async function handleWebApi(
       if (parsed.data.trip != null && writer !== null) await shareIfInTrip(kv, writer, r.trip, ids);
       return json({
         reservation: r,
-        ...(parsed.data.startsAt !== undefined ? pastStartWarning(r, ids) : {}),
+        ...(parsed.data.startsAt !== undefined ? pastStartWarning(r, ids, raw) : {}),
       });
     }
     if (req.method === "DELETE") {
@@ -1193,8 +1240,11 @@ export async function handleWebApi(
         return json({
           error: "forbidden",
           reason: "booked",
-          message:
-            "予約してあるものは消せません。予約先にキャンセルの連絡をしたら「✓ キャンセルの連絡をした」を押してください",
+          message: decidedUnbooked(cur)
+            ? `「${cur.service}」は${
+              displayLabel(grant.ownerUser)
+            }さんが決めた予約なので消せません。ほかに候補があれば「キャンセルでどう？」で聞けます`
+            : "予約してあるものは消せません。予約先にキャンセルの連絡をしたら「✓ キャンセルの連絡をした」を押してください",
         }, 403);
       }
       await removeIdea(grant.ledger, grant.ownerUser, cur, reason);

@@ -26,6 +26,7 @@ import {
   type ApiReservation,
   findDuplicate,
   findSameDay,
+  foldName,
   listFilterSchema,
   presentList,
   presentReservation,
@@ -294,7 +295,8 @@ const patchInput = z.object({
 const ROLE_DESC =
   '共有相手の権限: "viewer"（見るだけ・既定）/ "editor"（編集もできる）。viewer もキャンセル規定' +
   "（policy・policyFrom・policyChecked）だけは直せ、直した人が記録に残る。もうお店にキャンセルした予約は、" +
-  "どちらの権限でも cancel_reservation でキャンセル済みにできる。確定・削除・招待・権限変更はオーナー専用";
+  "どちらの権限でも cancel_reservation でキャンセル済みにできる。まだ予約も決定もしていない候補は、どちらの権限でも" +
+  "（reason を添えて）消せる。それ以外の確定・削除・招待・権限変更はオーナー専用";
 
 const shareInput = z.object({
   id: z.string().min(1).describe("予約ID"),
@@ -510,7 +512,7 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
       "にし、規定・金額も入れる。旅行でまだ取っていない予約（レンタカー・駐車場・店など）をユーザーが挙げたら、" +
       "trip を付けて confirmed: true・booked: false で登録すると toBook に並ぶ（日時は分かる範囲でよく、時刻が未定なら日付だけ）。" +
       "needsCheck は各予約でまだ決まっていない・確かめていないこと（要キャンセルの予約には「キャンセルの連絡が要る」が出る）、trips は旅行ごとの日程と費用" +
-      "（confirmedYen＝確定の合計、expectedYen＝未確定を含む見込みの最大）。tripShares は旅行ごと共有している相手" +
+      "（confirmedYen＝金額入力済みの確定分、全件未入力なら null。confirmedAmountUnknown＝金額未入力の確定件数、expectedYen＝入力済み金額から見た未確定を含む見込みの最大）。tripShares は旅行ごと共有している相手" +
       "（share_trip。people の role: owner＝共有した人、editor／viewer）。各予約の log は誰がいつ何をしたか（予約した・" +
       "いらなくなった＋理由・提案など）。gone は共有されていた予約のうち持ち主が消したもの（誰が・いつ・理由。60日）",
     inputSchema: listFilterSchema.passthrough(),
@@ -574,13 +576,16 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
       created.push(presentResponse(parseJson(r.text), nowMsOf(cfg)));
     }
     const thing = input.kind === "stay" ? "宿" : input.kind === "parking" ? "駐車場" : "便";
+    const refs = bookings.map((b) => foldName(b.ref ?? "")).filter(Boolean);
+    const grouping = new Set(refs).size < refs.length
+      ? "同じ予約番号があり、同じ予約を入れ直した重なりに見えます。予約番号を確認してください。"
+      : `画面では1つの${thing}の下に並びます。`;
     return textResult(JSON.stringify({
       created,
       ...(similar !== null
         ? { warning: "possible_duplicate", similar: presentReservation(similar, nowMsOf(cfg)) }
         : {}),
-      hint:
-        `${bookings.length}件の予約として登録しました（画面では1つの${thing}の下に並びます）。` +
+      hint: `${bookings.length}件の予約として登録しました。${grouping}` +
         (similar !== null
           ? `同じ日に同じ名前の予約が前からあります（similar）。1件にまとめて入れてあった同じ${thing}の入れ直しなら、` +
             "ユーザーに確かめてから similar を delete_reservation で消してください（メモの内訳はもう要りません）。"
@@ -732,7 +737,8 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
       description:
         "予約を完全に削除する（復元不可）。共有していた相手の台帳には、誰がいつ消したかと理由が60日残る。" +
         "要らなくなっただけなら、削除より drop_reservation（要キャンセル・見送り）。共有された予約でも、" +
-        "まだ予約していない候補なら消せる（持ち主とほかの家族に、消した人と reason が届く）。予約済みのものは消せない",
+        "まだ予約も決定もしていない候補なら消せる（持ち主とほかの家族に、消した人と reason が届く）。" +
+        "予約済みのものと、持ち主が決めた予約（決定・未予約）は消せない。決めた予約は、比べる相手がいれば suggest_to_owner で聞く",
       inputSchema: reasonInput.passthrough(),
     }, // deno-lint-ignore no-explicit-any
     (args: any) => {
@@ -1088,8 +1094,9 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
       description:
         "要らなくなった予約を外す（画面の「いらなくなった」。人数より多く取ってある予約を外すときも）。自分の予約は" +
         "要キャンセル（まだ予約していない案なら見送り）になり、キャンセルの連絡はユーザー自身が行う。共有された" +
-        "予約は、まだ予約していない候補ならその場で消え（応答の removed: true）、予約済みなら持ち主に" +
-        "「キャンセルでどう？」と聞く（suggested: true）。reason は記録に残り家族にも見える。" +
+        "予約は、まだ予約も決定もしていない候補ならその場で消え（応答の removed: true）、予約済みか、持ち主が決めて" +
+        "比べる相手がいる予約なら持ち主に「キャンセルでどう？」と聞く（suggested: true）。持ち主が決めた予約で比べる相手が" +
+        "いなければ、消さずに残す（error: decided）。reason は記録に残り家族にも見える。" +
         "どれを外すかはユーザーが決めることなので、聞かずに呼ばない",
       inputSchema: reasonInput.passthrough(),
     }, // deno-lint-ignore no-explicit-any

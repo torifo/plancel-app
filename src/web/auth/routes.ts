@@ -630,10 +630,6 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
     if (user === null) return json({ error: "not logged in" }, 401);
     const parsed = profileSchema.safeParse(await readJson(req));
     if (!parsed.success) return json({ error: "invalid", issues: parsed.error.issues }, 400);
-    if (parsed.data.displayName !== undefined) {
-      const displayName = parsed.data.displayName;
-      await updateUser(deps.kv, user.id, (u) => ({ ...u, displayName }), deps.ids);
-    }
     if (parsed.data.uid !== undefined) {
       // Reserved uids are claimable only by admin accounts (owner plan:
       // developer takes `admin` / `torifo` from their own マイページ).
@@ -648,9 +644,12 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
       ) {
         return json({ error: "uid_too_short" }, 400);
       }
-      if (!await setUid(deps.kv, user.id, parsed.data.uid, deps.ids)) {
+      if (!await setUid(deps.kv, user.id, parsed.data.uid, deps.ids, parsed.data.displayName)) {
         return json({ error: "uid_taken" }, 409);
       }
+    } else if (parsed.data.displayName !== undefined) {
+      const displayName = parsed.data.displayName;
+      await updateUser(deps.kv, user.id, (u) => ({ ...u, displayName }), deps.ids);
     }
     if (parsed.data.notifyLeadDays !== undefined || parsed.data.notifyShared !== undefined) {
       const lead = parsed.data.notifyLeadDays;

@@ -48,7 +48,7 @@ const DAY_MS = 86_400_000;
 const JST_MS = 9 * 3_600_000;
 const fold = (s: string): string => s.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
 const dayOf = (ms: number): number => Math.floor((ms + JST_MS) / DAY_MS);
-const dateOf = (day: number): string =>
+export const dateOf = (day: number): string =>
   Temporal.Instant.fromEpochMilliseconds(day * DAY_MS).toString().slice(0, 10);
 
 /**
@@ -180,7 +180,7 @@ export function partySize(
 ): { party: number | null; inferred: boolean } {
   if (explicit != null) return { party: explicit, inferred: false };
   const slots = new Map<string, number>();
-  const seenRefs = new Set<string>();
+  const peopleByRef = new Map<string, number>();
   for (const r of tripRows) {
     if ((r.status !== "candidate" && r.status !== "confirmed") || r.people == null) continue;
     const at = r.startsAt === undefined
@@ -191,9 +191,15 @@ export function partySize(
       : `#${r.id}`;
     // The same booking number entered twice is one booking, not more people.
     const ref = fold(r.ref ?? "");
-    if (ref !== "" && seenRefs.has(`${key}|${ref}`)) continue;
-    if (ref !== "") seenRefs.add(`${key}|${ref}`);
-    slots.set(key, (slots.get(key) ?? 0) + r.people);
+    let added = r.people;
+    if (ref !== "") {
+      const refKey = JSON.stringify([key, ref]);
+      const previous = peopleByRef.get(refKey) ?? 0;
+      if (r.people <= previous) continue;
+      peopleByRef.set(refKey, r.people);
+      added -= previous;
+    }
+    slots.set(key, (slots.get(key) ?? 0) + added);
   }
   return slots.size > 0
     ? { party: Math.max(...slots.values()), inferred: true }

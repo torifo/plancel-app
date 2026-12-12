@@ -1129,3 +1129,19 @@ Deno.test("ref: a booking reference is kept on create and edit, and taken over b
     );
   });
 });
+
+Deno.test("editor naming only a fare on a shared reservation fills the unknown policy like the owner", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const { owner, member, rid } = await shared(kv, ids, "editor");
+    const res = await handleWebApi(
+      kv,
+      apiReq("PATCH", `${BASE}/${rid}`, { fare: "JAL フレックス" }),
+      ids,
+      { user: member, ledger: member.ledgerId },
+    );
+    assertEquals(res.status, 200);
+    const list = await (await asUser(kv, ids, owner, "GET", BASE)).json();
+    assertEquals(list.reservations[0].policy, "none");
+  });
+});

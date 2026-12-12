@@ -586,7 +586,7 @@ export async function patchReservation(
   kv: Deno.Kv,
   token: string,
   id: string,
-  patch: z.infer<typeof webPatchSchema>,
+  patch: z.infer<typeof webPatchSchema> & { onlyIfPolicyUnknown?: boolean },
   ids: WebIds,
   actor: WebActor = null,
   checker: string | null = null,
@@ -597,6 +597,7 @@ export async function patchReservation(
     if (e.value === null) return null;
     const parsed = webReservationSchema.safeParse(e.value);
     const cur = parsed.success ? parsed.data : e.value;
+    if (patch.onlyIfPolicyUnknown && cur.policy !== "unknown") return null;
     if (
       cur.status === "confirmed" &&
       patch.plan !== undefined &&
@@ -869,6 +870,27 @@ export async function cancelReservation(
     updated_at: ids.nowIso(),
     updated_by: actor,
   }));
+}
+
+const OLD_PROPOSAL_NOTE = /^(.+)さんの(キャンセル|確定)の提案$/;
+/** Once (owner 2026-12-12): a log note left as 「〜さんのキャンセルの提案」 reads as the family says it now. Returns how many reservations changed. */
+export async function rewordOldProposalNotes(kv: Deno.Kv): Promise<number> {
+  const reword = (note: string | null) => {
+    const m = note === null ? null : OLD_PROPOSAL_NOTE.exec(note);
+    return m === null
+      ? note
+      : `${m[1]}さん「${m[2] === "キャンセル" ? "キャンセルでどう？" : "これにしよう"}」`;
+  };
+  let n = 0;
+  for await (const e of kv.list<WebReservation>({ prefix: [NS] })) {
+    if (e.key[2] !== RESV || !(e.value?.log ?? []).some((x) => reword(x.note) !== x.note)) continue;
+    const done = await rewrite(kv, String(e.key[1]), String(e.key[3]), (cur) => ({
+      ...cur,
+      log: (cur.log ?? []).map((x) => ({ ...x, note: reword(x.note) })),
+    }));
+    if (done !== null) n++;
+  }
+  return n;
 }
 
 /** Checked read-modify-write: a plain read-then-put brought back a reservation deleted in between. */

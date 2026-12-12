@@ -386,33 +386,38 @@ export async function sweepNotices(deps: NotifyDeps): Promise<number> {
   let emailsToday = await readEmailCount(deps.kv, date);
   let sent = 0;
   for (const user of await listUsers(deps.kv)) {
-    const pending: { key: Deno.KvKey; text: string }[] = [];
-    for await (const e of deps.kv.list<string>({ prefix: [NOTICE, user.id] })) {
-      pending.push({ key: e.key, text: e.value });
-    }
-    if (pending.length === 0) continue;
-    const line = deps.line;
-    const lineUserId = user.lineUserId;
-    const viaLine = line !== undefined && lineUserId !== null;
-    if (!viaLine && emailsToday >= cap) {
-      log.warn("daily email cap reached; deferring notices", { userId: user.id, date, cap });
-      continue;
-    }
-    const title = "plancel: 共有している予約が変わりました";
-    const body = [title, ...pending.map((p) => `・${p.text}`), "", deps.baseUrl].join("\n");
     try {
-      if (line !== undefined && lineUserId !== null) await line.push(lineUserId, body);
-      else await deps.send(user.email, title, body);
+      const pending: { key: Deno.KvKey; text: string }[] = [];
+      for await (const e of deps.kv.list<string>({ prefix: [NOTICE, user.id] })) {
+        pending.push({ key: e.key, text: e.value });
+      }
+      if (pending.length === 0) continue;
+      const line = deps.line;
+      const lineUserId = user.lineUserId;
+      const viaLine = line !== undefined && lineUserId !== null;
+      if (!viaLine && emailsToday >= cap) {
+        log.warn("daily email cap reached; deferring notices", { userId: user.id, date, cap });
+        continue;
+      }
+      const title = "plancel: 共有している予約が変わりました";
+      const body = [title, ...pending.map((p) => `・${p.text}`), "", deps.baseUrl].join("\n");
+      try {
+        if (line !== undefined && lineUserId !== null) await line.push(lineUserId, body);
+        else await deps.send(user.email, title, body);
+      } catch (err) {
+        log.warn("notice send failed; will retry", { userId: user.id, err: String(err) });
+        continue;
+      }
+      if (!viaLine) {
+        emailsToday++;
+        await deps.kv.set([EMAIL_QUOTA, date], emailsToday, { expireIn: EMAIL_QUOTA_TTL_MS });
+      }
+      for (const p of pending) await deps.kv.delete(p.key);
+      sent++;
     } catch (err) {
-      log.warn("notice send failed; will retry", { userId: user.id, err: String(err) });
-      continue;
+      // One user's failure must not stop the rest; a notice kept for the next sweep is retried.
+      log.warn("notice sweep skipped a user after an error", { userId: user.id, err: String(err) });
     }
-    if (!viaLine) {
-      emailsToday++;
-      await deps.kv.set([EMAIL_QUOTA, date], emailsToday, { expireIn: EMAIL_QUOTA_TTL_MS });
-    }
-    for (const p of pending) await deps.kv.delete(p.key);
-    sent++;
   }
   return sent;
 }

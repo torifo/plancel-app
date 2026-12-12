@@ -93,6 +93,7 @@ import {
 } from "../web/reports.ts";
 import { sweepCanary } from "../web/canary-watch.ts";
 import { releaseCanaryGate } from "../web/release-canary.ts";
+import { rewordOldProposalNotes } from "../web/store.ts";
 import { handleAdminDateAudit, isAdminDateAuditPath } from "../web/date-audit.ts";
 import { hexEncode } from "../lib/encoding.ts";
 import { denoEnvReader, selectNotifier } from "./notifier.ts";
@@ -110,6 +111,17 @@ if (import.meta.main) {
   // data and must reach nobody: while its marker is in this database, nothing
   // below sends anything out.
   const isReleaseCanary = releaseCanaryGate(store.kv, () => clock.now().epochMilliseconds);
+  // 一度だけ（本人 2026-12-12）: 古い言い方のまま残った記録のメモを今の言い方に直す。起動を止めない。
+  try {
+    const mark = ["migrations", "proposal-notes-2026-12-12"];
+    if ((await store.kv.get(mark)).value === null) {
+      const n = await rewordOldProposalNotes(store.kv);
+      await store.kv.set(mark, { at: clock.now().toString(), n });
+      log.info("reworded old proposal notes", { n });
+    }
+  } catch (err) {
+    log.warn("rewording old proposal notes failed", { err: String(err) });
+  }
   const ctx = { store, clock, ids: { newUlid: () => ulid() } };
 
   // Notifier for the cron (registered below, after syncDeps exists).
@@ -307,6 +319,36 @@ if (import.meta.main) {
   // env must not silence reminders.
   const capEnv = Number(env.get("PLANCEL_EMAIL_DAILY_CAP") ?? "");
   const emailDailyCap = Number.isFinite(capEnv) && capEnv > 0 ? capEnv : EMAIL_DAILY_CAP_DEFAULT;
+  // 「キャンセルでどう？」や「消しました」は、次の15分の見回りを待たずにすぐ届ける（本人 2026-12-12）。見回りは取りこぼしの受け皿。
+  let telling = false, tellAgain = false;
+  const tellSoon = (): void => {
+    if (telling) {
+      tellAgain = true;
+      return;
+    }
+    telling = true;
+    void (async () => {
+      do {
+        tellAgain = false;
+        const deps = {
+          kv: store.kv,
+          nowMs: clock.now().epochMilliseconds,
+          baseUrl: webNotifyBaseUrl,
+          send: webNotifySend,
+          emailDailyCap,
+          allowedEmails,
+          ...(webNotifyLine !== null ? { line: webNotifyLine } : {}),
+        };
+        try {
+          await sweepSuggestionNotifications(deps);
+          await sweepNotices(deps);
+        } catch (err) {
+          log.warn("immediate notice sweep failed; the cron retries", { err: String(err) });
+        }
+      } while (tellAgain);
+      telling = false;
+    })();
+  };
   log.info("web deadline notify channel", {
     line: webNotifyLine !== null,
     emailDailyCap,
@@ -321,6 +363,7 @@ if (import.meta.main) {
       ids: authIds,
       nowMs: () => clock.now().epochMilliseconds,
       onMutate: (user, resvId) => {
+        tellSoon();
         if (user.google === null) return;
         syncOnWrite(user.id, resvId);
       },
@@ -554,6 +597,7 @@ if (import.meta.main) {
         ledger: who.ledger,
         user,
         onMutate: (resvId, ledgerOwner) => {
+          tellSoon();
           // Only real (non-demo) ledgers of Google-linked users sync. An
           // editor member's edit landed in `ledgerOwner`'s ledger, so it is
           // THEIR calendar that has to follow — not the caller's.

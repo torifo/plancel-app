@@ -860,3 +860,18 @@ Deno.test("profile: notification lead days and the shared switch are saved and r
     kv.close();
   }
 });
+
+Deno.test("profile: a taken uid saves neither the uid nor the display name", async () => {
+  await withKv(async (kv) => {
+    const deps = makeDeps(kv, { devUserEmail: "me@example.com" });
+    await handleAuthApi(req("POST", "/auth/profile", { uid: "akitosan" }), deps);
+    const other = makeDeps(kv, { devUserEmail: "other@example.com" });
+    const clash = await handleAuthApi(
+      req("POST", "/auth/profile", { displayName: "上書き", uid: "akitosan" }),
+      other,
+    );
+    assertEquals(clash.status, 409);
+    const me = await (await handleAuthApi(req("GET", "/auth/me"), other)).json();
+    assertEquals(me.displayName !== "上書き", true);
+  });
+});
