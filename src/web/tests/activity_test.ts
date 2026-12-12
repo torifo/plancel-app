@@ -123,7 +123,7 @@ Deno.test("log: a booked one is asked about, and accepting turns it to_cancel wi
     assertEquals(r.status, "to_cancel");
     assertEquals([r.log.at(-1)?.what, r.log.at(-1)?.note], [
       "accepted",
-      "父さん「キャンセルでどう？」（バスで行けるので不要）",
+      "父さん「キャンセルでどう？」・バスで行けるので不要",
     ]);
   });
 });

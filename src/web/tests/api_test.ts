@@ -455,7 +455,7 @@ Deno.test("web api: confirmed reservation cannot move to another plan", async ()
   });
 });
 
-Deno.test("web api: cancelled reservations can be restored to candidate", async () => {
+Deno.test("web api: キャンセルをやめると、元の状態（確定なら確定）に戻る", async () => {
   await withKv(async (kv) => {
     const ids = makeIds();
     const r = (await (await handleWebApi(
@@ -475,15 +475,31 @@ Deno.test("web api: cancelled reservations can be restored to candidate", async 
       reqOf("POST", `${BASE}/${r.id}/restore`, "t"),
       ids,
     )).json()).reservation;
-    assertEquals(restored.status, "candidate");
+    assertEquals(restored.status, "confirmed");
 
-    // restore on a non-cancelled reservation is a harmless no-op
+    // restore on a reservation that is not cancelled is a harmless no-op
     const again = (await (await handleWebApi(
       kv,
       reqOf("POST", `${BASE}/${r.id}/restore`, "t"),
       ids,
     )).json()).reservation;
-    assertEquals(again.status, "candidate");
+    assertEquals(again.status, "confirmed");
+
+    // A candidate comes back a candidate.
+    const c = (await (await handleWebApi(
+      kv,
+      reqOf("POST", "/api/reservations", "t", {
+        service: "案",
+        startsAt: "2026-09-02T15:00:00+09:00",
+        policy: "unknown",
+      }),
+      ids,
+    )).json()).reservation;
+    await handleWebApi(kv, reqOf("POST", `${BASE}/${c.id}/cancel`, "t"), ids);
+    const back =
+      (await (await handleWebApi(kv, reqOf("POST", `${BASE}/${c.id}/restore`, "t"), ids)).json())
+        .reservation;
+    assertEquals(back.status, "candidate");
   });
 });
 

@@ -4059,8 +4059,8 @@
               <p class="help-p">共有された予約も「今日やること」に並びます（「〜さんの予約」と付きます）。開いた行の<b>「記録」</b>に、誰がいつ予約した・いらなくなった（理由）・提案したかが残ります。持ち主が共有していた予約を削除すると、履歴の「削除された共有の予約」に、誰が・いつ・理由が60日残ります。iPhone のホーム画面のアプリでは、家族がほかのスマホで変えると上に<b>「最新にする」</b>が出ます。</p>
               <p class="help-p">旅行に入っている予約は、開くと出る「旅行ごと共有」からその旅行をまとめて共有します。旅行に入っていない予約を1件だけ見せたいときは、予約を開いて「招待」を押し、相手のメールアドレスかユーザーIDを正確に入れて追加します。相手の台帳にもその予約が並び、期限のお知らせもそれぞれのLINEやメールに届きます。</p>
               <p class="help-p">招待するときに<b>「編集もできるようにする」</b>にチェックを入れると、相手も<b>候補グループ名・お店の名前・日時・金額・場所・キャンセル規定</b>を直せます。チェックしなければ見るだけです。あとから変えたくなったら、招待画面の一覧で「編集できるようにする」・「見るだけにする」を切り替えられます。</p>
-              <p class="help-p"><b>確定・削除・招待はオーナーだけ</b>です。ただし、お店にもうキャンセルした予約は、共有された人も<b>「✓ お店にキャンセルした」</b>で記録できます。まだ予約していない候補は、共有された人も<b>「候補から消す」</b>で消せます。どちらも、ほかの家族に LINE（未連携ならメール）で届きます。</p>
-              <p class="help-p">まだお店にキャンセルしていないけれどやめたいときは、予約を開いて<b>「キャンセルでどう？と聞く」</b>、決めたいときは<b>「これにしようと伝える」</b>を押すと、オーナーに届きます。比べる画面で「こちらに決める」を押したときも、外れた家族の候補は消え、予約済みのものはオーナーに聞きます。オーナーは予約のカードか「今日やること」から答えます。</p>
+              <p class="help-p"><b>確定・削除・招待はオーナーだけ</b>です。ただし、予約先にもうキャンセルの連絡をした予約は、共有された人も<b>「✓ キャンセルの連絡をした」</b>で記録できます。まだ予約していない候補は、共有された人も<b>「候補から消す」</b>で消せます。どちらも、ほかの家族に LINE（未連携ならメール）で届きます。</p>
+              <p class="help-p">まだ予約先にキャンセルの連絡をしていないけれどやめたいときは、予約を開いて<b>「キャンセルでどう？と聞く」</b>、決めたいときは<b>「これにしようと伝える」</b>を押すと、オーナーに届きます。比べる画面で「こちらに決める」を押したときも、外れた家族の候補は消え、予約済みのものはオーナーに聞きます。オーナーは予約のカードか「今日やること」から答えます。</p>
               <p class="help-p">「どれか1つ」の囲みは、左のつまみで上下に並べ替えると<b>希望順</b>（上ほど希望が高い）になり、共有している人にも同じ順で見えます。並べ替えられるのは、囲みの予約を全部書き換えられるとき（自分の予約か、編集できるように共有された予約）です。</p>
             </div>
           </details>
@@ -4598,7 +4598,7 @@
             <button class="btn-primary" id="ts_add" style="flex:0 0 auto;white-space:nowrap">検索して追加</button>
           </div>
           <label class="inv-perm"><input type="checkbox" id="ts_role"><span>編集もできるようにする（日時・金額・場所・キャンセル規定などの直し）</span></label>
-          <div class="hint" style="margin:4px 0 0">確定・削除は、それぞれの予約の持ち主だけが行えます。お店にもうキャンセルした予約は、共有された人もキャンセル済みにできます（ほかの人に知らせます）。</div>
+          <div class="hint" style="margin:4px 0 0">確定・削除は、それぞれの予約の持ち主だけが行えます。予約先にもうキャンセルの連絡をした予約は、共有された人もキャンセル済みにできます（ほかの人に知らせます）。</div>
         </div>
         <div class="hint" id="ts_msg" style="margin-top:6px;min-height:16px" role="status" aria-live="polite"></div>
         <label style="margin-top:12px">この旅行を共有している人</label>
@@ -5645,7 +5645,7 @@
           : "") +
         `</div>` +
         (shared
-          ? `<p class="hint" style="margin:12px 0 0">確定とキャンセルは、それぞれの予約の持ち主が行います。共有された予約はこの画面からは変わりません。</p>`
+          ? `<p class="hint" style="margin:12px 0 0">家族の予約は、予約していない候補なら外すとすぐ消え、予約済みなら持ち主に「キャンセルでどう？」と聞きます。</p>`
           : "");
       q("#cmpBody").querySelectorAll("[data-alt-add]").forEach((b) => b.onclick = () => addToBox(b.dataset.altAdd));
       q("#cmpBody").querySelectorAll("[data-drop]").forEach((b) =>
@@ -6025,6 +6025,8 @@
           ? `${u.party}人${inf}に${u.total}人分 · <b class="short">${u.total - u.party}人分多い</b>${by}`
           : u.sameRide && open
           ? `<b class="short">同じ${thing}が${u.live.length}件</b> · 人数が分からないので、どれか1つとして比べます${by}`
+          : open && u.live.some((r) => r.status === "confirmed")
+          ? `「${esc(u.live.find((r) => r.status === "confirmed").service)}」に決定 · ほかの候補${u.live.length - 1}件`
           : open
           ? `${u.live.length}件 · どれか1つに${by}`
           : [
@@ -6326,6 +6328,15 @@
           }
         }
       );
+      document.querySelectorAll("[data-keep]").forEach((b) =>
+        b.onclick = () => {
+          const spec = todoSpecs.get(b.dataset.keep);
+          if (!spec || !spec.kept || !spec.rest.length) return;
+          const names = spec.rest.map((r) => `「${r.service}」`).join("・");
+          if (!confirm(`${names}を外して、「${spec.kept.service}」のままにします。予約していない候補は見送り（家族の予約なら消えます）、予約済みはキャンセルすることになります。よろしいですか？`)) return;
+          keepOnly(spec, null);
+        }
+      );
       document.querySelectorAll("[data-compare]").forEach((b) =>
         b.onclick = () => openCompare(b.dataset.compare)
       );
@@ -6383,7 +6394,7 @@
             title: `「${r.service}」はいらなくなった`,
             lead: unbooked(r)
               ? "まだ予約していないので、見送りにします。連絡は要りません。"
-              : "キャンセルすることにします。宿やお店への連絡はご自分で。連絡したら「✓ キャンセルした」を押します。",
+              : "キャンセルすることにします。宿やお店への連絡はご自分で。連絡したら「✓ キャンセルの連絡をした」を押します。",
             options: [{
               value: "go",
               label: unbooked(r) ? "見送りにする" : "キャンセルすることにする",
@@ -6408,7 +6419,7 @@
               ? `「${r.service}」に決めます。同じ組のほかの候補は外れます。よろしいですか？`
               : unbooked(r)
               ? `「${r.service}」を候補から消します。家族みんなの台帳から消え、${by}さんにも届きます。よろしいですか？`
-              : `「${r.service}」をキャンセルすることにします。お店へのキャンセルの連絡はご自分で。連絡したら「✓ お店にキャンセルした」を押してください。よろしいですか？`,
+              : `「${r.service}」をキャンセルすることにします。予約先へのキャンセルの連絡はご自分で。連絡したら「✓ キャンセルの連絡をした」を押してください。よろしいですか？`,
           );
           if (ok) act("POST", `/api/reservations/${r.id}/suggest/accept`, { at: r.suggestion.at });
         }
@@ -6433,7 +6444,7 @@
           const r = data.find((x) => x.id === b.dataset.memberCancel);
           if (!r || !r.shared) return;
           const owner = r.shared.ownerDisplayName;
-          if (!confirm(`「${r.service}」をキャンセル済みにします。お店へのキャンセルが済んでいるときに押してください。${owner}さんとほかの家族に知らせます。よろしいですか？`)) return;
+          if (!confirm(`「${r.service}」をキャンセル済みにします。予約先へのキャンセルの連絡が済んでいるときに押してください。${owner}さんとほかの家族に知らせます。よろしいですか？`)) return;
           try {
             await api("POST", `/api/reservations/${r.id}/cancel`);
             showSnack(`「${r.service}」をキャンセル済みにしました。${owner}さんたちに知らせます`);
@@ -6734,10 +6745,10 @@
               esc(r.service)
             }をキャンセル</b> ✂</div><div class="ds">${ds}</div>${whose(r)}<div class="ds">キャンセルの連絡は${
               esc(r.shared.ownerDisplayName)
-            }さんがします。お店にもうキャンセルしたなら記録できます</div><div class="btns"><button class="rowbtn" data-member-cancel="${r.id}">✓ キャンセルした</button></div></div>`
+            }さんがします。もう連絡したなら記録できます</div><div class="btns"><button class="rowbtn" data-member-cancel="${r.id}">✓ キャンセルの連絡をした</button></div></div>`
             : `<div class="rail-item"><div class="lb">${label}</div><div class="tt"><b>${
               esc(r.service)
-            }をキャンセル</b> ✂</div><div class="ds">${ds}</div><div class="btns"><button class="rowbtn act" data-cancel="${r.id}">✓ キャンセルした</button><button class="rowbtn" data-restore="${r.id}">↩ 候補に戻す</button></div></div>`,
+            }をキャンセル</b> ✂</div><div class="ds">${ds}</div><div class="btns"><button class="rowbtn act" data-cancel="${r.id}">✓ キャンセルの連絡をした</button><button class="rowbtn" data-restore="${r.id}">↩ やっぱり使う</button></div></div>`,
         );
       }
       // どれか1つに決める組（プランの候補・同じ夜の宿・同じ時間帯の便・同じ期間の
@@ -6764,11 +6775,22 @@
             ),
             mode: u.mode,
           },
-          `<div class="rail-item${soon ? "" : " soft"}"><div class="lb${soon ? "" : " lamp"}">${
-            dl ? `◆${fmtDate(dl)} まで` : "いつでも"
-          }</div><div class="tt"><b>${esc(u.title)} ${
-            u.mode === "over" ? `が${u.total - u.party}人分多い` : "を決める"
-          }</b></div><div class="ds">${names} ${u.mode === "over" ? "からどれを外すか" : "から1つに"}</div><div class="btns"><button class="rowbtn" data-compare="${esc(u.key)}">比べる</button></div></div>`,
+          (() => {
+            const kept = u.mode !== "over" && u.live.find((r) => r.status === "confirmed");
+            const restNames = u.live.filter((r) => r !== kept).map((r) => `「${esc(r.service)}」`).join("・");
+            // 確定が1つあれば、もう決まっている。残りが要るかだけを聞く（「決める」とは言わない）。
+            return `<div class="rail-item${soon ? "" : " soft"}"><div class="lb${soon ? "" : " lamp"}">${
+              dl ? `◆${fmtDate(dl)} まで` : "いつでも"
+            }</div><div class="tt"><b>${
+              kept
+                ? `${esc(u.title)}は「${esc(kept.service)}」に決まっています`
+                : `${esc(u.title)}${u.mode === "over" ? `が${u.total - u.party}人分多い` : " を決める"}`
+            }</b></div><div class="ds">${
+              kept ? `${restNames}は要りますか？` : `${names} ${u.mode === "over" ? "からどれを外すか" : "から1つに"}`
+            }</div><div class="btns">${
+              kept && !viewingDemo ? `<button class="rowbtn act" data-keep="decide:${esc(u.key)}">ほかを外す</button>` : ""
+            }<button class="rowbtn" data-compare="${esc(u.key)}">比べる</button></div></div>`;
+          })(),
         );
       }
       // 分けて取ったが、人数分に足りない組。席を取り足すのは人の仕事なので、知らせる。
@@ -6873,6 +6895,8 @@
         const o = opensInfo(r, now);
         const decided = r.status === "confirmed";
         if (!decided && !(o && r.status === "candidate")) continue;
+        // 同じ組でもう確定したものがあれば、こちらを予約するよう促さない。
+        if (!decided && r.plan && active.some((x) => x.id !== r.id && x.plan === r.plan && x.status === "confirmed")) continue;
         const ride = units.find((u) => u.ride && u.rows.some((x) => x.id === r.id));
         // まとめるのは同じ持ち主で、予約したと押せるかどうかも同じ予約だけ（押せない予約を巻き込まない）。
         const group = (ride ? ride.live : [r]).filter((x) =>
@@ -7447,13 +7471,13 @@
         const sg = r.suggestion;
         const owner = esc(r.shared.ownerDisplayName);
         const doneBtn = !viewingDemo && !unbooked(r) && (live || r.status === "to_cancel")
-          ? `<button class="rowbtn" data-member-cancel="${r.id}">✓ お店にキャンセルした</button>`
+          ? `<button class="rowbtn" data-member-cancel="${r.id}">✓ キャンセルの連絡をした</button>`
           : "";
         const toldBtn = r.status === "candidate"
           ? `<button class="rowbtn" data-suggest="${r.id}" data-act="confirm">これにしようと伝える</button>`
           : "";
         const suggestBox = viewingDemo ? "" : r.status === "to_cancel"
-          ? `<div class="sug-box"><span>${owner}さんがキャンセルすることにしています。お店にキャンセルしたら押します。</span>${doneBtn}</div>`
+          ? `<div class="sug-box"><span>${owner}さんがキャンセルすることにしています。予約先に連絡したら押します。</span>${doneBtn}</div>`
           : !live ? "" : unbooked(r) && !sg
           ? `<div class="sug-box"><span>まだ予約していない候補です。要らなければ消せます（家族みんなの台帳から消え、${owner}さんたちに届きます）。</span>${toldBtn}<button class="rowbtn" data-member-drop="${r.id}">候補から消す</button></div>`
           : sg
@@ -7462,7 +7486,7 @@
           }${owner}さんに「${askWords(sg)}」と聞いています${sg.note ? `（${esc(sg.note)}）` : ""}。</span>${
             sg.mine ? `<button class="rowbtn" data-suggest="${r.id}" data-act="withdraw">聞くのをやめる</button>` : ""
           }${doneBtn}</div>`
-          : `<div class="sug-box"><span>決めるのは${owner}さんです。お店にもうキャンセルしたら「✓ お店にキャンセルした」、まだなら「キャンセルでどう？と聞く」。どちらも${owner}さんに届きます。</span>${toldBtn}<button class="rowbtn" data-suggest="${r.id}" data-act="cancel">キャンセルでどう？と聞く</button>${doneBtn}</div>`;
+          : `<div class="sug-box"><span>決めるのは${owner}さんです。予約先にもうキャンセルの連絡をしたら「✓ キャンセルの連絡をした」、まだなら「キャンセルでどう？と聞く」。どちらも${owner}さんに届きます。</span>${toldBtn}<button class="rowbtn" data-suggest="${r.id}" data-act="cancel">キャンセルでどう？と聞く</button>${doneBtn}</div>`;
         return `<div class="resv${off}">
         <div>${
           inItem ? "" : `<div class="name"><b>${esc(r.service)}</b>${cut}</div><div class="sub">${sub}</div>`
@@ -7491,8 +7515,8 @@
         // 「要キャンセル」は確定の巻き添えで着く状態なので、押し間違いで着くこともある。
         // していない電話連絡を記録させないよう、キャンセル済みの行と同じ復元（restore）
         // で候補に戻せるようにする。
-        mainBtn = `<button class="rowbtn act" data-cancel="${r.id}">✓ キャンセルした</button>` +
-          `<button class="rowbtn" data-restore="${r.id}">↩ 候補に戻す</button>`;
+        mainBtn = `<button class="rowbtn act" data-cancel="${r.id}">✓ キャンセルの連絡をした</button>` +
+          `<button class="rowbtn" data-restore="${r.id}">↩ やっぱり使う</button>`;
       } else {
         mainBtn = unbooked(r)
           ? `<span class="okmark">✓ これに決定</span>` + bookBtn
@@ -7626,6 +7650,14 @@
       return until > Date.now() + 60 * 60 * 1000 ? new Date(until).toISOString() : null;
     }
     // 何件外せたかを返す（失敗したのに「〜にしました」と出さないため）。
+    // 組の確定を残し、ほかの候補を外す（自分の予約は「いらなくなった」、家族の予約は消すか聞く）。
+    async function keepOnly(spec, note) {
+      const own = spec.rest.filter((r) => !r.shared);
+      const shared = spec.rest.filter((r) => r.shared);
+      const ownOk = await dropRows(own, note);
+      if (shared.length) await dropShared(shared, note);
+      return ownOk && showSnack(`「${spec.kept.service}」のままにしました`);
+    }
     async function dropRows(rows, note) {
       let done = 0;
       try {
@@ -7742,13 +7774,7 @@
             const ok = await dropRows(rows, note);
             return ok && showSnack(`「${rows[0].service}」を「いらなくなった」にしました`);
           }
-          if (value === "keep") {
-            const own = spec.rest.filter((r) => !r.shared);
-            const shared = spec.rest.filter((r) => r.shared);
-            const ownOk = await dropRows(own, note);
-            if (shared.length) await dropShared(shared, note);
-            return ownOk && showSnack(`「${spec.kept.service}」のままにしました`);
-          }
+          if (value === "keep") return keepOnly(spec, note);
           if (value === "compare") return openCompare(spec.unitKey);
           if (value === "edit") return openAdd(data.find((x) => x.id === spec.r.id));
           if (value === "edit-policy") return openAdd(data.find((x) => x.id === spec.r.id), { focus: "policy" });

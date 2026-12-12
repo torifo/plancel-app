@@ -854,7 +854,7 @@ export async function handleWebApi(
       if (await proposalChanged(cur)) return proposalChangedReply();
       const proposal = `${cur.suggestion.byName}さん「${
         cur.suggestion.action === "cancel" ? "キャンセルでどう？" : "これにしよう"
-      }」${cur.suggestion.note ? `（${cur.suggestion.note}）` : ""}`;
+      }」${cur.suggestion.note ? `・${cur.suggestion.note}` : ""}`; // 記録では（）に入るので、かっこを重ねない
       if (cur.suggestion.action === "cancel" && isIdea(cur) && owner !== null) {
         await removeIdea(token, owner, cur, proposal);
         return json({ removed: true });
@@ -1180,7 +1180,7 @@ export async function handleWebApi(
           error: "forbidden",
           reason: "booked",
           message:
-            "予約してあるものは消せません。お店にキャンセルしたら「キャンセルした」を押してください",
+            "予約してあるものは消せません。予約先にキャンセルの連絡をしたら「✓ キャンセルの連絡をした」を押してください",
         }, 403);
       }
       await removeIdea(grant.ledger, grant.ownerUser, cur, reason);

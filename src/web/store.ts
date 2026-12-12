@@ -112,6 +112,8 @@ export const webReservationSchema = z.object({
    * read as confirmed, on the screen or in the calendar.
    */
   timeTentative: z.boolean().default(false),
+  /** What it was before it was set to be cancelled, so 「キャンセルをやめる」 puts it back as it was. */
+  prevStatus: z.enum(["candidate", "confirmed"]).optional(),
   /**
    * The outing this belongs to. NOT `plan`: a plan is alternatives of which one
    * is confirmed and the rest are cancelled; a trip is things that are all
@@ -766,6 +768,7 @@ export async function confirmReservationWithEffects(
         tx = tx.check(sibling).set(key(token, sibling.value.id), {
           ...sibling.value,
           status: lostStatus(sibling.value),
+          prevStatus: sibling.value.status === "confirmed" ? "confirmed" : "candidate",
           suggestion: null,
           updated_at: now,
           updated_by: actor,
@@ -811,9 +814,16 @@ export async function restoreReservation(
   const cur = await getReservation(kv, token, id);
   if (cur === null) return null;
   if (cur.status !== "cancelled" && cur.status !== "to_cancel") return cur;
+  // Back to what it was; confirmed only while nothing else in its group took that place meanwhile.
+  const nowMs = Temporal.Instant.from(ids.nowIso()).epochMilliseconds;
+  const taken = cur.plan !== null &&
+    (await listReservations(kv, token)).some((x) =>
+      x.id !== id && x.plan === cur.plan && x.status === "confirmed" && !isFinished(x, nowMs)
+    );
+  const { prevStatus: _was, ...rest } = cur;
   const next: WebReservation = {
-    ...cur,
-    status: "candidate",
+    ...rest,
+    status: cur.prevStatus === "confirmed" && !taken ? "confirmed" : "candidate",
     suggestion: null,
     updated_at: ids.nowIso(),
     updated_by: actor,
@@ -834,6 +844,7 @@ export async function cancelReservation(
   const next: WebReservation = {
     ...cur,
     status: "cancelled",
+    ...(cur.status === "candidate" || cur.status === "confirmed" ? { prevStatus: cur.status } : {}),
     suggestion: null,
     updated_at: ids.nowIso(),
     updated_by: actor,
@@ -872,6 +883,7 @@ export async function markLost(
         .set(key(token, id), {
           ...cur,
           status,
+          prevStatus: cur.status,
           suggestion: null,
           updated_at: now,
           updated_by: actor,
