@@ -165,6 +165,11 @@ Deno.test("policy: describePolicy is human Japanese, never JSON", () => {
     describePolicy({ stages: [{ h: 48, pct: 20 }, { h: 0, pct: 80 }] }),
     "2日前まで20% → 以降80%",
   );
+  // A 9:00 start: 12 hours before is the evening before, so not 「当日」.
+  assertEquals(
+    describePolicy({ stages: [{ h: 12, pct: 0 }, { h: 0, pct: 100 }] }),
+    "12時間前まで無料 → 以降100%",
+  );
 });
 
 Deno.test("fromCoreStages: arbitrary parsed stages are preserved, not coerced", () => {

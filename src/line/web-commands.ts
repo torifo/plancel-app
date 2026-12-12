@@ -58,6 +58,8 @@ import {
   fromCoreStages,
   isAlwaysFree,
   maxLossYen,
+  stagesOf,
+  stageYen,
   type WebPolicyPreset,
   webPolicyPresetSchema,
 } from "../web/policy.ts";
@@ -263,11 +265,11 @@ function deadlineNote(r: WebReservation): string {
   return `◆${fmtMd(deadlineMs)}まで無料`;
 }
 
-function line(r: WebReservation): string {
+function line(r: WebReservation, nowMs: number): string {
   const status = STATUS_LABEL[r.status] ?? r.status;
   const start = startMs(r);
   const when = start === null ? UNKNOWN_START : fmtMd(start);
-  return `${when} ${r.service} [${status}] ${deadlineNote(r)}`;
+  return `${when} ${r.service} [${status}] ${deadlineLine(r, nowMs)}`;
 }
 
 /**
@@ -338,13 +340,33 @@ function footer(active: WebReservation[], nowMs: number): string {
     .filter((d): d is number => d !== null && d > nowMs)
     .sort((a, b) => a - b);
   const next = deadlines[0];
+  // Counted by the family's dates, like the web: a deadline tonight is today, not "1 day".
+  const jstDay = (ms: number) => Math.floor((ms + 9 * 3_600_000) / DAY_MS);
+  const days = next === undefined ? 0 : jstDay(next) - jstDay(nowMs);
   const nextPart = next === undefined
     ? "◆近い無料キャンセル期限なし"
-    : `◆次の無料キャンセル期限 ${fmtMd(next)}（あと${
-      Math.max(1, Math.ceil((next - nowMs) / DAY_MS))
-    }日）`;
-  const loss = active.reduce((sum, r) => sum + maxLossYen(r.policy, r.amount), 0);
-  return `${nextPart} / 最大キャンセル料 ${yen(loss)}`;
+    : `◆次の無料キャンセル期限 ${fmtMd(next)}（${
+      days <= 0 ? "今日" : days === 1 ? "明日" : `あと${days}日`
+    }）`;
+  // Per trip, like the web: a total over every trip is nobody's number (owner 2026-12-12).
+  const trips = new Map<string, WebReservation[]>();
+  for (const r of active) {
+    if (r.booked === false) continue;
+    const k = r.trip ?? "旅行に入っていない予約";
+    trips.set(k, [...(trips.get(k) ?? []), r]);
+  }
+  const losses = [...trips].map(([trip, rs]) => {
+    const yenSum = rs.reduce((sum, r) => sum + maxLossYen(r.policy, r.amount), 0);
+    const unknown = rs.filter((r) => {
+      const st = stagesOf(r.policy);
+      return st === null || st.some((x) => stageYen(x, r.amount) === null && (x.pct ?? 0) > 0);
+    }).length;
+    if (yenSum === 0 && unknown === 0) return null;
+    return `${trip} ${yenSum > 0 ? yen(yenSum) : "不明"}${
+      yenSum > 0 && unknown > 0 ? `（ほか${unknown}件は不明）` : ""
+    }`;
+  }).filter((x) => x !== null);
+  return losses.length ? `${nextPart}\n最大キャンセル料: ${losses.join(" / ")}` : nextPart;
 }
 
 const text = (t: string): LineTextMessage => ({ type: "text", text: t });
@@ -402,7 +424,7 @@ export async function buildCheckReply(
   }
 
   const shown = active.slice(0, MAX_LINES);
-  const body = shown.map(line);
+  const body = shown.map((r) => line(r, deps.nowMs()));
   if (active.length > shown.length) body.push(`…ほか${active.length - shown.length}件`);
   const message = text(
     [

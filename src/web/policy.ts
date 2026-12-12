@@ -263,7 +263,8 @@ function lastStageLabel(prev: WebPolicyStage | undefined): string {
   // No stage before it: the rate applies from booking on (a fare that is never
   // free, 2026-11-13) — 「当日5%」 would read as "free until the day itself".
   if (prev === undefined) return "いつでも";
-  return prev.h <= 24 ? "当日" : "以降";
+  // Under a day ("12時間前まで") the next band can start the day before, so only 「前日まで」 is followed by 「当日」.
+  return prev.h === 24 ? "当日" : "以降";
 }
 
 /**

@@ -342,7 +342,7 @@ Deno.test("webhook: 「確認」 -> web-ledger summary + action Quick Reply", as
     // 8/22 start, staged policy -> free until 168h before = 8/15.
     assertStringIncludes(body, "8/22(土) 湖畔の湯宿 蛍 [候補] ◆8/15(土)まで無料");
     assertStringIncludes(body, "◆次の無料キャンセル期限 8/15(土)");
-    assertStringIncludes(body, "最大キャンセル料 ¥40,000");
+    assertStringIncludes(body, "最大キャンセル料: 旅行に入っていない予約 ¥40,000");
     // Cancelled reservations are out of the summary entirely.
     assertEquals(body.includes("翠嶺館"), false);
     const items = msg?.quickReply?.items ?? [];
@@ -410,7 +410,7 @@ Deno.test("webhook: 「確認」 leaves finished reservations out of the list an
     assertStringIncludes(body, "@owner の台帳の予約 1件");
     assertStringIncludes(body, "滞在中の宿");
     assertEquals(body.includes("先月の宿"), false);
-    assertStringIncludes(body, "最大キャンセル料 ¥20,000");
+    assertStringIncludes(body, "最大キャンセル料: 旅行に入っていない予約 ¥20,000");
     // 消えたのではなく外しただけだと分かる1行を添える。
     assertStringIncludes(body, "終わった予約 1件は台帳から外しています。");
   });

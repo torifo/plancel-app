@@ -477,6 +477,10 @@ Deno.test("pairing_status with a token from env names the ledger instead of sayi
     assertStringIncludes(textOf(r), "接続先");
     assertStringIncludes(textOf(r), "plancel.test");
     assertEquals(textOf(r).includes("連携していません"), false);
+    // pair_with_plancel says the same, not a loop of 「呼ぶとコードが出ます」.
+    const pair = await client.callTool({ name: "pair_with_plancel", arguments: {} });
+    assertStringIncludes(textOf(pair), "接続先");
+    assertEquals(textOf(pair).includes("連携していません"), false);
   });
   // A local server is not 「本番」.
   await withPairedClient(

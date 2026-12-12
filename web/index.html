@@ -4059,8 +4059,8 @@
               <p class="help-p">共有された予約も「今日やること」に並びます（「〜さんの予約」と付きます）。開いた行の<b>「記録」</b>に、誰がいつ予約した・いらなくなった（理由）・「キャンセルでどう？」と聞いたかが残ります。持ち主が共有していた予約を削除すると、履歴の「削除された共有の予約」に、誰が・いつ・理由が60日残ります。iPhone のホーム画面のアプリでは、家族がほかのスマホで変えると上に<b>「最新にする」</b>が出ます。</p>
               <p class="help-p">旅行に入っている予約は、開くと出る「旅行ごと共有」からその旅行をまとめて共有します。旅行に入っていない予約を1件だけ見せたいときは、予約を開いて「招待」を押し、相手のメールアドレスかユーザーIDを正確に入れて追加します。相手の台帳にもその予約が並び、期限のお知らせもそれぞれのLINEやメールに届きます。</p>
               <p class="help-p">招待するときに<b>「編集もできるようにする」</b>にチェックを入れると、相手も<b>候補グループ名・お店の名前・日時・金額・場所・キャンセル規定</b>を直せます。チェックしなければ見るだけです。あとから変えたくなったら、招待画面の一覧で「編集できるようにする」・「見るだけにする」を切り替えられます。</p>
-              <p class="help-p"><b>確定・削除・招待はオーナーだけ</b>です。ただし、予約先にもうキャンセルの連絡をした予約は、共有された人も<b>「✓ キャンセルの連絡をした」</b>で記録できます。まだ予約していない候補は、共有された人も<b>「候補から消す」</b>で消せます。どちらも、ほかの家族に LINE（未連携ならメール）で届きます。</p>
-              <p class="help-p">まだ予約先にキャンセルの連絡をしていないけれどやめたいときは、予約を開いて<b>「キャンセルでどう？と聞く」</b>、決めたいときは<b>「これにしようと伝える」</b>を押すと、オーナーに届きます。比べる画面で「こちらに決める」を押したときも、外れた家族の候補は消え、予約済みのものはオーナーに聞きます。オーナーは予約のカードか「今日やること」から答えます。</p>
+              <p class="help-p"><b>確定・削除・招待は持ち主だけ</b>です。ただし、予約先にもうキャンセルの連絡をした予約は、共有された人も<b>「✓ キャンセルの連絡をした」</b>で記録できます。まだ予約していない候補は、共有された人も<b>「候補から消す」</b>で消せます。どちらも、ほかの家族に LINE（未連携ならメール）で届きます。</p>
+              <p class="help-p">まだ予約先にキャンセルの連絡をしていないけれどやめたいときは、予約を開いて<b>「キャンセルでどう？と聞く」</b>、決めたいときは<b>「これにしようと伝える」</b>を押すと、持ち主に届きます。比べる画面で「こちらに決める」を押したときも、外れた家族の候補は消え、予約済みのものは持ち主に聞きます。持ち主は予約のカードか「今日やること」から答えます。</p>
               <p class="help-p">「どれか1つ」の囲みは、左のつまみで上下に並べ替えると<b>希望順</b>（上ほど希望が高い）になり、共有している人にも同じ順で見えます。並べ替えられるのは、囲みの予約を全部書き換えられるとき（自分の予約か、編集できるように共有された予約）です。</p>
             </div>
           </details>
@@ -4563,7 +4563,7 @@
           <button class="btn-primary" id="inv_add" style="flex:0 0 auto;white-space:nowrap">検索して追加</button>
         </div>
         <label class="inv-perm"><input type="checkbox" id="inv_role"><span>編集もできるようにする（日時・金額・場所・キャンセル規定などの直し）</span></label>
-        <div class="hint" style="margin:4px 0 0">確定・キャンセル・削除・招待はオーナーだけが行えます。</div>
+        <div class="hint" style="margin:4px 0 0">確定・削除・招待は、この予約の持ち主だけが行えます。予約先にもうキャンセルの連絡をした予約は、共有された人もキャンセル済みにできます（ほかの人に知らせます）。</div>
         <div class="hint" id="inv_msg" style="margin-top:6px;min-height:16px"></div>
         <label style="margin-top:12px">共有中の相手</label>
         <div id="inv_members"></div>
@@ -5884,7 +5884,7 @@
         const fee = free ? "無料" : feeLabel(s);
         const prev = st[i - 1];
         // 前の段階が無い（最初から有料）なら予約したときからこの料率なので「いつでも」。
-        const last = !prev ? "いつでも" : (prev.h <= 24 ? "当日" : "以降");
+        const last = !prev ? "いつでも" : (prev.h === 24 ? "当日" : "以降"); // 「12時間前まで」の次は前日から始まりうる
         parts.push(s.h === 0 ? `${last}${fee}` : `${boundaryLabel(s.h)}まで${fee}`);
       });
       return parts.join(" → ");
@@ -6005,7 +6005,7 @@
         }
         if (!dataLoaded) {
           list.innerHTML =
-            `<div class="empty"><h3>台帳をまだ読み込めていません</h3><p class="hint" style="margin-bottom:0">上の「もう一度読み込む」でやり直せます。予約は消えていません。</p></div>`;
+            `<div class="empty"><h3>台帳をまだ読み込めていません</h3><p class="hint" style="margin-bottom:0">上の「${loadError === "unauth" ? "ページを再読み込み" : "もう一度読み込む"}」でやり直せます。予約は消えていません。</p></div>`;
           return;
         }
         list.innerHTML = `<div class="empty"><h3>まだ予約がありません。どちらから始めますか？</h3>
@@ -6309,7 +6309,7 @@
           // メンバーに「復元できます」と言っても、その行にボタンは無い。
           const hint = cancelled.some((r) => !r.shared)
             ? "ここに残っている間は「復元」や日付を変えての取り直しができます。不要なら「完全に削除」で消し去れます。"
-            : "共有された予約はオーナーがキャンセルか見送りにしました。自分の台帳から外すなら「共有から抜ける」を押してください。";
+            : "共有された予約が、キャンセル済みか見送りになりました（誰がしたかは、開いた行の「記録」に出ます）。自分の台帳から外すなら「共有から抜ける」を押してください。";
           sections.push(`<h3>キャンセル済み・見送り（${cancelled.length}件）</h3>
           <p class="hint">${hint}</p>
           ${cancelled.map(cancelledRowHtml).join("")}`);
@@ -7062,6 +7062,8 @@
               ? "この予約はキャンセル規定が不明です。入れておくと期限を見張れます。"
               : (freeDeadline(next) === null
                 ? "この予約は最初から有料で、無料でキャンセルできる期間がありません。"
+                : freeDeadline(next) > now // 共有された予約は上の見張りに入らないので、期限がまだ先のことがある
+                ? `無料でキャンセルできるのは${fmtDate(freeDeadline(next))}までです。`
                 : "無料で戻せる期限は、この予約にはもう残っていません。"))
         }</div></div>`;
       }
@@ -7239,7 +7241,7 @@
       const sug = !sg
         ? ""
         : r.shared
-        ? `<span class="i-flag">${sg.mine ? "" : esc(sg.byName) + "さんが"}「${askWords(sg)}」と聞いています</span>`
+        ? `<span class="i-flag">${sg.mine ? "" : esc(sg.byName) + "さんが"}「${askWords(sg)}」と${sg.action === "confirm" ? "伝えています" : "聞いています"}</span>`
         : `<span class="i-flag strong">${esc(sg.byName)}さん「${askWords(sg)}」</span>`;
       const meta = `<span class="i-st">${st}</span>${
         dlText ? `<span class="i-dl${dlCls}">${dlText}</span>` : ""
@@ -7476,7 +7478,7 @@
         ? `<span class="tent">${timeS ? "仮" : "時刻未定"}</span>`
         : "";
       const sub = `${badStart ? BAD_START : fmtDate(start) + timeS}${badStart ? "" : tent} · ${
-        r.amount ? yen(r.amount) : "金額未定"
+        r.amount != null ? yen(r.amount) : "金額未定"
       }`;
       const route = inItem ? "" : routeText(r);
       const locLink = (route ? `<div class="sub route">${route}</div>` : "") +
@@ -7511,7 +7513,7 @@
           : sg
           ? `<div class="sug-box"><span>${
             sg.mine ? "" : esc(sg.byName) + "さんが"
-          }${owner}さんに「${askWords(sg)}」と聞いています${sg.note ? `（${esc(sg.note)}）` : ""}。</span>${
+          }${owner}さんに「${askWords(sg)}」と${sg.action === "confirm" ? "伝えています" : "聞いています"}${sg.note ? `（${esc(sg.note)}）` : ""}。</span>${
             sg.mine ? `<button class="rowbtn" data-suggest="${r.id}" data-act="withdraw">聞くのをやめる</button>` : ""
           }${doneBtn}</div>`
           : `<div class="sug-box"><span>決めるのは${owner}さんです。予約先にもうキャンセルの連絡をしたら「✓ キャンセルの連絡をした」、まだなら「キャンセルでどう？と聞く」。どちらも${owner}さんに知らせが届きます。</span>${toldBtn}<button class="rowbtn" data-suggest="${r.id}" data-act="cancel">キャンセルでどう？と聞く</button>${doneBtn}</div>`;
@@ -7594,13 +7596,21 @@
           !isFinished(x, Date.now())
         )
         : [];
-      const shown = others.slice(0, 3).map((x) => x.service).join("・");
-      const rest = others.length > 3 ? `・ほか${others.length - 3}件` : "";
+      // サーバと同じ分け方: 予約済みは要キャンセル（連絡が要る）、まだ予約していない候補は見送り。
+      const names = (xs) => xs.slice(0, 3).map((x) => x.service).join("・") + (xs.length > 3 ? `・ほか${xs.length - 3}件` : "");
+      const held = others.filter((x) => !unbooked(x)), ideas = others.filter(unbooked);
       const detail = others.length === 0
         ? "同じ候補グループに他の候補はありません。"
-        : `同じ候補グループ「${r.plan}」の他の候補 ${others.length}件（${shown}${rest}）が「要キャンセル」になります。宿や店への連絡はご自分でお願いします。`;
+        : [
+          held.length ? `同じ候補グループ「${r.plan}」の予約済みの候補 ${held.length}件（${names(held)}）が「要キャンセル」になります。宿や店への連絡はご自分でお願いします。` : "",
+          ideas.length ? `まだ予約していない候補 ${ideas.length}件（${names(ideas)}）は見送りになります（連絡は要りません）。` : "",
+        ].filter(Boolean).join("\n");
       if (!confirm(`「${r.service}」で確定します。\n${detail}\nよろしいですか？`)) return;
-      act("POST", `/api/reservations/${id}/confirm`);
+      act("POST", `/api/reservations/${id}/confirm`).then((res) => {
+        // 開いている間にほかの端末で足された候補も、サーバは一緒に外す。言った数と違えば知らせる。
+        const n = (res?.affected || []).length;
+        if (n > others.length) showSnack(`開いている間に足された候補も含めて、ほかの候補${n}件を外しました`);
+      });
     }
 
     // ---- どうするかを選ぶシート（今日やることの×・いらなくなった・削除）----
@@ -7759,7 +7769,7 @@
         opts.push(
           r.shared
             ? { value: "suggest-confirm", label: "これにしようと伝える", desc: `${r.shared.ownerDisplayName}さんに「これにしよう」と伝えます`, note: true }
-            : { value: "confirm", label: "これで確定", desc: "同じ候補グループのほかの候補は要キャンセルになります" },
+            : { value: "confirm", label: "これで確定", desc: "同じ候補グループのほかの候補は外れます（予約済みは「要キャンセル」、まだ予約していない候補は見送り）" },
         );
         opts.push({
           value: "drop",
@@ -8888,7 +8898,7 @@
           await api("PUT", "/api/policy-templates/" + encodeURIComponent(tplTarget()), { policy });
           farePresets = []; // 運賃の既定を上書きしたかもしれないので、次に開くとき読み直す
         } catch (e) {
-          tplError = e.message;
+          tplError = apiErrorReason(e).replace(/。$/, "");
         }
       }
       closeAll();
@@ -10742,7 +10752,7 @@
       const err = new URLSearchParams(location.search).get("auth_error");
       if (err) {
         history.replaceState(null, "", "/");
-        alert(AUTH_ERRORS[err] || "ログインに失敗しました: " + err);
+        alert(AUTH_ERRORS[err] || "ログインに失敗しました。もう一度お試しください。"); // 知らない理由の名前（英語）は画面に出さない
       }
       let res;
       try {

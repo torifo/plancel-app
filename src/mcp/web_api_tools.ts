@@ -874,7 +874,11 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
       );
     }
     if ((await resolveToken(cfg)) !== null && !args.force) {
-      return textResult(pairingInstructions(cfg.pairing.current()));
+      const state = cfg.pairing.current();
+      // A token from env is connected without pairing (state stays idle): same answer as pairing_status.
+      return textResult(
+        state.kind === "paired" ? pairingInstructions(state) : ledgerLine(cfg, null),
+      );
     }
     const state = await cfg.pairing.start(args.force === true);
     return textResult(pairingInstructions(state), state.kind !== "paired");
