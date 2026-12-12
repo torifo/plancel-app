@@ -47,10 +47,11 @@ const POLICIES: [string, [number, number][]][] = [
   ["最初から有料（無料期間なし）", [[48, 20], [0, 80]]],
   ["いつでも無料", [[0, 0]]],
   ["時間単位の境界", [[36, 0], [0, 50]]],
+  ["1日より短い境界", [[12, 0], [0, 100]]],
 ];
 
 /** Every boundary used above, one hour either side of it, and past the start. */
-const BOUNDARIES = [192, 168, 120, 72, 48, 36, 24, 0];
+const BOUNDARIES = [192, 168, 120, 72, 48, 36, 24, 12, 0];
 const PROBES = [1000, 200, -5, ...BOUNDARIES.flatMap((h) => [h + 1, h, h - 1])];
 
 for (const [name, pairs] of POLICIES) {

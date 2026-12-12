@@ -403,6 +403,15 @@ Deno.test("profile: display name free-form, uid unique, alt email becomes a logi
       makeDeps(kv),
     );
     assertEquals(login.status, 302);
+
+    // Clearing the field removes the address: it no longer signs in.
+    const cleared = await handleAuthApi(req("POST", "/auth/profile", { altEmail: null }), deps);
+    assertEquals(cleared.status, 200);
+    const after = await handleAuthApi(
+      req("POST", "/auth/login", { email: "me@icloud.com", password: "hunter2secret" }),
+      makeDeps(kv),
+    );
+    assertEquals(after.status === 302, false);
   });
 });
 

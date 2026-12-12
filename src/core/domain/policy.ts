@@ -98,6 +98,7 @@ function isUnknown(policy: CancellationPolicyOrUnknown): policy is "unknown" {
  */
 function boundaryInstant(startsAt: Temporal.Instant, offsetHours: number): Temporal.Instant {
   if (offsetHours <= 0) return startsAt;
+  if (offsetHours < 24) return startsAt.subtract({ hours: offsetHours }); // shorter than a day: the hour itself (web is the same)
   return startsAt.subtract({ hours: offsetHours })
     .toZonedDateTimeISO("Asia/Tokyo")
     .withPlainTime({ hour: 23, minute: 59, second: 59, millisecond: 999 })

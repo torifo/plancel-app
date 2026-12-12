@@ -180,6 +180,8 @@ export function endOfJstDay(ms: number): number {
  */
 export function boundaryMs(startsAtMs: number, h: number): number {
   if (h <= 0) return startsAtMs;
+  // 1日より短い規定（「12時間前まで」）は時刻どおり。同じ日の終わりにすると開始のあとまで無料と読める。
+  if (h < 24) return startsAtMs - h * HOUR_MS;
   return endOfJstDay(startsAtMs - h * HOUR_MS);
 }
 
@@ -276,14 +278,13 @@ export function describePolicy(policy: WebPolicy): string {
   if (stages === null) return "不明";
   if (isAlwaysFree(policy)) return "いつでも無料";
   const parts: string[] = [];
-  const lastFree = [...stages].reverse().find(isFreeStage);
-  if (lastFree !== undefined) parts.push(`${boundaryLabel(lastFree.h)}まで無料`);
+  // In stage order, so a free band in the middle reads where it falls; a run of free bands says its last edge.
   stages.forEach((s, i) => {
-    if (isFreeStage(s)) return;
+    const free = isFreeStage(s);
+    if (free && stages[i + 1] !== undefined && isFreeStage(stages[i + 1]!)) return;
+    const fee = free ? "無料" : feeLabel(s);
     parts.push(
-      s.h === 0
-        ? `${lastStageLabel(stages[i - 1])}${feeLabel(s)}`
-        : `${boundaryLabel(s.h)}まで${feeLabel(s)}`,
+      s.h === 0 ? `${lastStageLabel(stages[i - 1])}${fee}` : `${boundaryLabel(s.h)}まで${fee}`,
     );
   });
   return parts.join(" → ");

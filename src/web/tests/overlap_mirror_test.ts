@@ -219,6 +219,10 @@ Deno.test("mirror: the page reads a party the way the server does", async () => 
       seat("A", "JAL665", 2, "2026-12-19T15:30:00.000Z"),
       seat("B", "JAL665", 2, "2026-12-19T03:05:00.000Z"),
     ]],
+    [null, [
+      { ...seat("A", "JAL665", 2, "2026-12-19T03:05:00.000Z"), ref: "ABC123" },
+      { ...seat("B", "JAL665", 2, "2026-12-19T03:05:00.000Z"), ref: "abc 123" },
+    ]],
     [4, [live("A", 2)]],
     [null, [live("INN", 4), live("F1", 2), live("X", 6, "to_cancel")]],
     [undefined, [live("A", null)]],
@@ -227,6 +231,8 @@ Deno.test("mirror: the page reads a party the way the server does", async () => 
   for (const [explicit, rows] of trips) {
     assertEquals(client.partySize(explicit, [...rows]), partySize(explicit, [...rows]), DRIFT);
   }
+  // The same booking number entered twice is one booking: 2 people, not 4.
+  assertEquals(partySize(null, [...trips[2]![1]]), { party: 2, inferred: true });
   const groups: [ReturnType<typeof live>[], number | null][] = [
     [[live("JAL", 2), live("ANA", 2)], 4],
     [[live("JAL", 4), live("ANA", 4)], 4],

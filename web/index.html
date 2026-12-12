@@ -5008,7 +5008,9 @@
       return Math.floor((ms + JST_OFF_MS) / d) * d + d - 1 - JST_OFF_MS;
     }
     function boundaryMs(startsAtMs, h) {
-      return h <= 0 ? startsAtMs : endOfJstDay(startsAtMs - h * 3600000);
+      if (h <= 0) return startsAtMs;
+      if (h < 24) return startsAtMs - h * 3600000; // 1日より短い規定は時刻どおり（サーバと同じ）
+      return endOfJstDay(startsAtMs - h * 3600000);
     }
     // 終わった予約 = 終わる日（endsAt があればその日、無ければ開始日）の終わりを
     // 過ぎたもの。サーバ側 src/web/lifecycle.ts と同じ規則で、テストはそこにある。
@@ -5185,10 +5187,15 @@
       const fold = (t) => String(t || "").normalize("NFKC").toLowerCase().replace(/\s+/g, "");
       const dayOf = (ms) => Math.floor((ms + 9 * 3600000) / 86400000);
       const slots = new Map();
+      const seenRefs = new Set();
       for (const r of tripRows) {
         if ((r.status !== "candidate" && r.status !== "confirmed") || r.people == null) continue;
         const at = r.startsAt === undefined ? NaN : Date.parse(r.startsAt);
         const key = r.service !== undefined && !Number.isNaN(at) ? `${fold(r.service)}|${dayOf(at)}` : `#${r.id}`;
+        // 同じ予約番号の入れ直しは1件の予約で、人数を足さない（サーバと同じ）。
+        const ref = fold(r.ref);
+        if (ref !== "" && seenRefs.has(`${key}|${ref}`)) continue;
+        if (ref !== "") seenRefs.add(`${key}|${ref}`);
         slots.set(key, (slots.get(key) || 0) + r.people);
       }
       return slots.size > 0
@@ -5852,16 +5859,17 @@
       if (!st) return "不明";
       if (st.every(isFreeStage)) return "いつでも無料";
       const parts = [];
-      const lastFree = [...st].reverse().find(isFreeStage);
-      if (lastFree) parts.push(`${boundaryLabel(lastFree.h)}まで無料`);
+      // 段の順に並べる（途中だけ無料の規定でも、時間の順のまま読める）。無料が続くときは最後の境目だけ言う。
       // 最後の段階（h=0）は、前の段階が前日までのときだけ「当日」。それより前で
       // 切れているなら前日もこの料率なので「以降」（src/web/policy.ts と同じ決まり）。
       st.forEach((s, i) => {
-        if (isFreeStage(s)) return;
+        const free = isFreeStage(s);
+        if (free && st[i + 1] && isFreeStage(st[i + 1])) return;
+        const fee = free ? "無料" : feeLabel(s);
         const prev = st[i - 1];
         // 前の段階が無い（最初から有料）なら予約したときからこの料率なので「いつでも」。
         const last = !prev ? "いつでも" : (prev.h <= 24 ? "当日" : "以降");
-        parts.push(s.h === 0 ? `${last}${feeLabel(s)}` : `${boundaryLabel(s.h)}まで${feeLabel(s)}`);
+        parts.push(s.h === 0 ? `${last}${fee}` : `${boundaryLabel(s.h)}まで${fee}`);
       });
       return parts.join(" → ");
     }
@@ -7036,12 +7044,18 @@
     let gripDrag = null;
     const liveRowIds = (box) => [...box.querySelectorAll(".alt-row.live")].map((x) => x.dataset.id);
     async function saveOrder(ids, focusId) {
+      const saved = [];
       try {
         for (let i = 0; i < ids.length; i++) {
           const r = data.find((x) => x.id === ids[i]);
-          if (r && r.rank !== i + 1) await api("PATCH", `/api/reservations/${r.id}`, { rank: i + 1 });
+          if (r && r.rank !== i + 1) {
+            await api("PATCH", `/api/reservations/${r.id}`, { rank: i + 1 });
+            saved.push(r);
+          }
         }
       } catch (e) {
+        // 途中で失敗したら、保存できた分を元の順位に戻す（2件とも第1希望のまま残さない）。
+        for (const r of saved) await api("PATCH", `/api/reservations/${r.id}`, { rank: r.rank }).catch(() => {});
         failed(e);
       }
       await refresh();
@@ -9041,13 +9055,27 @@
       return s.replace(/\\n/gi, " ").replace(/\\,/g, ",").replace(/\\;/g, ";").replace(/\\\\/g, "\\");
     }
     const bareDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
-    function icsDateToIso(v) {
+    // TZID つきの壁時計の時刻を、その地域の時刻として世界時に直す（端末の時差で読まない）。
+    function zonedToUtcMs(y, mo, d, h, mi, s, tz) {
+      const guess = Date.UTC(y, mo, d, h, mi, s);
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", second: "2-digit",
+      }).formatToParts(new Date(guess));
+      const get = (t) => +parts.find((p) => p.type === t).value;
+      return guess - (Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second")) - guess);
+    }
+    function icsDateToIso(v, tz) {
       let m = v.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$/);
       if (m) {
         const y = +m[1], mo = +m[2] - 1, d = +m[3], h = +m[4], mi = +m[5], s = +m[6];
-        return m[7]
-          ? new Date(Date.UTC(y, mo, d, h, mi, s)).toISOString()
-          : new Date(y, mo, d, h, mi, s).toISOString();
+        if (m[7]) return new Date(Date.UTC(y, mo, d, h, mi, s)).toISOString();
+        if (tz) {
+          try {
+            return new Date(zonedToUtcMs(y, mo, d, h, mi, s, tz)).toISOString();
+          } catch (e) {} // 知らない TZID は端末の時刻として読む（前と同じ）
+        }
+        return new Date(y, mo, d, h, mi, s).toISOString();
       }
       m = v.match(/^(\d{4})(\d{2})(\d{2})$/);
       if (m) return `${m[1]}-${m[2]}-${m[3]}`;
@@ -9064,13 +9092,24 @@
         };
         const summary = get(/\nSUMMARY(?:;[^:\n]*)?:(.*)/);
         const dt = get(/\nDTSTART(?:;[^:\n]*)?:(.*)/);
+        const de = get(/\nDTEND(?:;[^:\n]*)?:(.*)/);
+        const tzOf = (name) => (body.match(new RegExp(`\\n${name};[^:\\n]*TZID=([^;:\\n]+)`)) || [])[1] || null;
         const loc = get(/\nLOCATION(?:;[^:\n]*)?:(.*)/);
         if (!summary || !dt) continue;
-        const iso = icsDateToIso(dt);
+        const iso = icsDateToIso(dt, tzOf("DTSTART"));
         if (!iso) continue;
+        // 終わり: 終日の DTEND は翌日を指す書き方なので1日戻す。開始より後のときだけ使う。
+        let endsAt = de ? icsDateToIso(de, tzOf("DTEND")) : null;
+        if (endsAt && bareDay(endsAt)) {
+          const prev = new Date(endsAt + "T00:00:00Z");
+          prev.setUTCDate(prev.getUTCDate() - 1);
+          endsAt = prev.toISOString().slice(0, 10);
+          if (!bareDay(iso) || endsAt <= iso) endsAt = null;
+        } else if (endsAt && !(Date.parse(endsAt) > Date.parse(bareDay(iso) ? iso + "T00:00" : iso))) endsAt = null;
         events.push({
           summary: unescapeIcs(summary),
           startsAt: iso,
+          endsAt,
           location: loc ? unescapeIcs(loc) : null,
         });
       }
@@ -9142,6 +9181,7 @@
               plan: null,
               service: ev.summary,
               startsAt: ev.startsAt,
+              ...(ev.endsAt ? { endsAt: ev.endsAt } : {}),
               amount: null,
               location: ev.location || null,
               policy,
@@ -9575,6 +9615,7 @@
       if (uid && uid !== (ME.uid || "")) body.uid = uid;
       const alt = q("#p_alt").value.trim();
       if (alt && alt !== (ME.altEmail || "")) body.altEmail = alt;
+      else if (!alt && ME.altEmail) body.altEmail = null; // 空にしたら外す（そのメールではログインできなくなる）
       if (Object.keys(body).length === 0) {
         alert("変更はありません。");
         return;
@@ -10277,9 +10318,12 @@
       ).map((x) => {
         const r = x.r;
         if (x.kind === "deadline") {
+          // 期限が日の終わりでない（当日の開始まで無料など）ときは時刻を出す。
+          const dl = freeDeadline(r);
+          const at = dl && hm(dl + 1) ? `${hm(dl)} まで` : "この日まで";
           return `<button type="button" class="cal-item" data-goto="${r.id}"><span class="cal-dl">◆</span><span class="what"><b>${
             esc(r.service)
-          }</b> の無料キャンセル期限</span><span class="when">この日まで ¥0</span></button>`;
+          }</b> の無料キャンセル期限</span><span class="when">${at} ¥0</span></button>`;
         }
         const when = x.kind === "start"
           ? (hm(startMs(r)) || (r.timeTentative ? "時刻未定" : "")) +

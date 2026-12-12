@@ -167,6 +167,8 @@ const POLICIES: WebPolicy[] = [
   { stages: [{ h: 0, yen: 0 }] },
   { stages: [{ h: 0, pct: 0 }] },
   { stages: [{ h: 0, pct: 100 }] },
+  { stages: [{ h: 72, pct: 30 }, { h: 24, pct: 0 }, { h: 0, pct: 100 }] }, // free only in the middle
+  { stages: [{ h: 12, pct: 0 }, { h: 0, pct: 100 }] }, // shorter than a day
 ];
 
 const STARTS_AT = "2026-08-22T15:00:00+09:00";

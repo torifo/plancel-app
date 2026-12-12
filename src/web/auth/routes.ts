@@ -43,6 +43,7 @@ import {
   allowMagicSend,
   ApiTokenLimitError,
   type AuthIds,
+  clearAltEmail,
   consumeMagicLink,
   countUsers,
   createMagicLink,
@@ -340,7 +341,7 @@ const passwordSchema = z.object({ password: z.string().min(8).max(200) });
 const profileSchema = z.object({
   displayName: z.string().min(1).max(50).nullable().optional(),
   uid: uidSchema.optional(),
-  altEmail: z.string().email().optional(),
+  altEmail: z.string().email().nullable().optional(), // null は外す
   // 期限のお知らせ: 何日前に知らせるか（前日・3日前・7日前の組み合わせ）。
   notifyLeadDays: z.array(z.union([z.literal(1), z.literal(3), z.literal(7)])).min(1).max(3)
     .optional(),
@@ -660,7 +661,9 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
         ...(shared !== undefined ? { notifyShared: shared } : {}),
       }), deps.ids);
     }
-    if (parsed.data.altEmail !== undefined) {
+    if (parsed.data.altEmail === null) {
+      if (!await clearAltEmail(deps.kv, user.id, deps.ids)) return json({ error: "conflict" }, 409);
+    } else if (parsed.data.altEmail !== undefined) {
       if (!await setAltEmail(deps.kv, user.id, parsed.data.altEmail, deps.ids)) {
         return json({ error: "email_taken" }, 409);
       }

@@ -432,6 +432,18 @@ export async function setAltEmail(
   return (await tx.commit()).ok;
 }
 
+/** Removes the additional login address, so it no longer signs in to this account. */
+export async function clearAltEmail(kv: Deno.Kv, userId: string, ids: AuthIds): Promise<boolean> {
+  const e = await kv.get([USER, userId]);
+  const cur = e.value === null ? null : webUserSchema.parse(e.value);
+  if (cur === null) return false;
+  if (cur.altEmail === null) return true;
+  return (await kv.atomic().check(e)
+    .delete([BY_EMAIL, cur.altEmail])
+    .set([USER, userId], { ...cur, altEmail: null, updated_at: ids.nowIso() })
+    .commit()).ok;
+}
+
 // ---------- personal API tokens (MCP 連携, owner 2026-07-23; per-device 2026-10-13) ----------
 
 /**

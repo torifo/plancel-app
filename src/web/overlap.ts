@@ -180,6 +180,7 @@ export function partySize(
 ): { party: number | null; inferred: boolean } {
   if (explicit != null) return { party: explicit, inferred: false };
   const slots = new Map<string, number>();
+  const seenRefs = new Set<string>();
   for (const r of tripRows) {
     if ((r.status !== "candidate" && r.status !== "confirmed") || r.people == null) continue;
     const at = r.startsAt === undefined
@@ -188,6 +189,10 @@ export function partySize(
     const key = r.service !== undefined && at !== undefined
       ? `${fold(r.service)}|${dayOf(at)}`
       : `#${r.id}`;
+    // The same booking number entered twice is one booking, not more people.
+    const ref = fold(r.ref ?? "");
+    if (ref !== "" && seenRefs.has(`${key}|${ref}`)) continue;
+    if (ref !== "") seenRefs.add(`${key}|${ref}`);
     slots.set(key, (slots.get(key) ?? 0) + r.people);
   }
   return slots.size > 0

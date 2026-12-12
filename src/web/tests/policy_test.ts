@@ -112,6 +112,22 @@ Deno.test("policy: freeDeadlineMs is the end of the last free DAY", () => {
   assertEquals(freeDeadlineMs({ stages: [{ h: 48, pct: 20 }, { h: 0, pct: 80 }] }, START), null);
 });
 
+Deno.test("policy: a stage in hours ends at that hour, not at the end of the day", () => {
+  // 15:00 開始の「12時間前まで無料」は 03:00 まで。日の終わりにすると開始のあとまで無料になっていた。
+  const start = Temporal.Instant.from("2026-08-20T15:00:00+09:00").epochMilliseconds;
+  const twelve = { stages: [{ h: 12, pct: 0 }, { h: 0, pct: 100 }] };
+  assertEquals(freeDeadlineMs(twelve, "2026-08-20T15:00:00+09:00"), start - 12 * 3_600_000);
+  assertEquals(stageAt(twelve, start, start + 3_600_000)?.pct, 100);
+  assertEquals(stageAt(twelve, start, start - 13 * 3_600_000)?.pct, 0);
+});
+
+Deno.test("policy: a free band in the middle is said where it falls", () => {
+  assertEquals(
+    describePolicy({ stages: [{ h: 72, pct: 30 }, { h: 24, pct: 0 }, { h: 0, pct: 100 }] }),
+    "3日前まで30% → 前日まで無料 → 当日100%",
+  );
+});
+
 Deno.test("policy: isAlwaysFree separates いつでも無料 from 無料期間なし", () => {
   assertEquals(isAlwaysFree("none"), true);
   assertEquals(isAlwaysFree(FIVE_DAY), false);
