@@ -67,7 +67,8 @@ import {
   viewOnlyGate,
 } from "../web/auth/routes.ts";
 import type { AuthIds } from "../web/users.ts";
-import { findUserByEmail } from "../web/users.ts";
+import { findUserByEmail, getUser } from "../web/users.ts";
+import { displayLabel } from "../web/sharing.ts";
 import { handleCalendarFeed, isCalendarFeedPath } from "../web/calendar/ics.ts";
 import { requestSync, sweepDirtySync, type SyncDeps } from "../web/calendar/sync.ts";
 import {
@@ -90,6 +91,7 @@ import {
   isAdminReportsPath,
   isBeaconPath,
   isReportsPath,
+  reportPushText,
   type ReportsDeps,
 } from "../web/reports.ts";
 import { sweepCanary } from "../web/canary-watch.ts";
@@ -379,25 +381,21 @@ if (import.meta.main) {
   });
 
   // What people (and the canary) tell the developer — read from マイページ by
-  // admin accounts, never pushed anywhere (ADR-14).
+  // admin accounts (ADR-14).
   const reportDeps: ReportsDeps = {
     kv: store.kv,
     ids: { ulid: () => ulid(), nowIso: webIds.nowIso },
     adminEmails,
     // A structural fault reaches the admins' own LINE the moment it is
     // recorded (owner 2026-09-14: the KV list alone cannot be read from a page
-    // that will not boot). One code at most once a day — see recordSystemReport.
+    // that will not boot), and so does a wish (owner 2026-12-14). How often is
+    // decided in reports.ts.
     ...(webNotifyLine !== null && adminEmails.size > 0
       ? {
         notify: async (report) => {
           if (await isReleaseCanary()) return 0;
-          const text = [
-            `⚠ plancel: ${report.code ?? "fault"}`,
-            report.path !== null ? `場所: ${report.path}` : null,
-            report.build !== null ? `build: ${report.build}` : null,
-            report.note !== null ? report.note.slice(0, 300) : null,
-            "マイページ →「届いた報告」に全文があります。",
-          ].filter((line): line is string => line !== null).join("\n");
+          const writer = report.userId === null ? null : await getUser(store.kv, report.userId);
+          const text = reportPushText(report, writer === null ? null : displayLabel(writer));
           let found = 0;
           let delivered = 0;
           for (const email of adminEmails) {
@@ -410,7 +408,12 @@ if (import.meta.main) {
           }
           // Says which link in the chain is missing when nobody is reached:
           // no account under an admin email, or an account with no LINE.
-          log.info("system fault push", { admins: adminEmails.size, found, delivered });
+          log.info("report push", {
+            kind: report.kind,
+            admins: adminEmails.size,
+            found,
+            delivered,
+          });
           return delivered;
         },
       }

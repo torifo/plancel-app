@@ -4,8 +4,9 @@
  * Three kinds land in one KV list, newest first by ULID:
  *   - "error"   the browser saw something fail and recorded it on the spot,
  *               with whatever the person cared to add;
- *   - "request" a wish typed into the help page — stored and shown, never
- *               acted on until the developer decides (owner 2026-08-20);
+ *   - "request" a wish typed into the help page or マイページ — stored, shown and
+ *               told to the admins' LINE, never acted on until the developer
+ *               decides (owner 2026-08-20);
  *   - "system"  the app found a fault by itself, with no person involved.
  *               Written only through `recordSystemReport` — a browser that
  *               posts kind: "system" is refused.
@@ -15,8 +16,9 @@
  * person sees fail is written here at the moment it fails, so the developer
  * does not depend on being told.
  *
- * Delivery is deliberately KV-only (no LINE/mail push, owner 2026-08-20): the
- * admin page under マイページ is where these are read.
+ * The admin page under マイページ is where all of these are read. A wish and a
+ * system fault are also pushed to the admins' LINE (owner 2026-12-14 and
+ * 2026-09-14); an error report never is.
  *
  * Privacy: `note` and `sample` pass through `maskPii` HERE, whatever the
  * browser already did — the client is not trusted to mask. `sample` is the
@@ -42,6 +44,12 @@ export const REPORT_DAILY_CAP = 50;
 const KEEP_MS = 180 * 24 * 60 * 60 * 1000;
 /** The admin page shows this many, newest first; older ones simply expire. */
 const LIST_LIMIT = 200;
+/**
+ * Wishes pushed to LINE per UTC day, everyone's together. Sign-up is open and
+ * the LINE channel's 200 messages a month also carry the deadline notices, so
+ * a flood of wishes must not spend them. Past this they are only listed.
+ */
+export const WISH_PUSH_DAILY_CAP = 5;
 
 export const REPORT_KINDS = ["error", "request", "system"] as const;
 export type ReportKind = (typeof REPORT_KINDS)[number];
@@ -97,11 +105,11 @@ export interface ReportsDeps {
   /** Lower-cased emails allowed to read the list (PLANCEL_ADMIN_EMAILS). */
   adminEmails: ReadonlySet<string>;
   /**
-   * Where a structural fault is pushed the moment it is recorded (LINE to the
-   * admin accounts in production). Only `kind: "system"` goes this way, and
-   * one code at most once a day: a person's report or wish never pushes, and
-   * a fault that repeats every tick costs one message, not a hundred.
-   * Absent → KV only.
+   * Where a structural fault or a wish is pushed the moment it is recorded
+   * (LINE to the admin accounts in production); resolves to how many it
+   * reached. One fault code goes at most once a day, so a fault that repeats
+   * every tick costs one message, not a hundred; wishes have
+   * WISH_PUSH_DAILY_CAP; `kind: "error"` never goes. Absent → KV only.
    */
   notify?: (report: Report) => Promise<number>;
   /** Injectable log sink for tests; defaults to stdout. */
@@ -160,11 +168,15 @@ const reportKey = (id: string): Deno.KvKey => [REPORT, id];
 const rateSchema = z.object({ count: z.number() });
 
 /** True when this caller may file another report (counts the attempt). */
-async function allowReport(kv: Deno.Kv, who: string): Promise<boolean> {
+async function allowReport(
+  kv: Deno.Kv,
+  who: string,
+  cap: number = REPORT_DAILY_CAP,
+): Promise<boolean> {
   const key = [RATE, who];
   const cur = rateSchema.safeParse((await kv.get(key)).value);
   const count = cur.success ? cur.data.count : 0;
-  if (count >= REPORT_DAILY_CAP) return false;
+  if (count >= cap) return false;
   await kv.set(key, { count: count + 1 }, { expireIn: RATE_WINDOW_MS });
   return true;
 }
@@ -174,6 +186,45 @@ const masked = (s: string | undefined): string | null =>
 
 async function put(deps: ReportsDeps, report: Report): Promise<void> {
   await deps.kv.set(reportKey(report.id), report, { expireIn: KEEP_MS });
+}
+
+/** What the admins read on LINE. `from` names who wrote a wish. */
+export function reportPushText(report: Report, from: string | null): string {
+  const lines = report.kind === "request"
+    ? [
+      `plancel: ${from === null ? "" : `${from} から`}ご意見・ご要望が届きました。`,
+      report.note,
+      "マイページ →「届いた報告」でも読めます。",
+    ]
+    : [
+      `⚠ plancel: ${report.code ?? "fault"}`,
+      report.path !== null ? `場所: ${report.path}` : null,
+      report.build !== null ? `build: ${report.build}` : null,
+      report.note !== null ? report.note.slice(0, 300) : null,
+      "マイページ →「届いた報告」に全文があります。",
+    ];
+  return lines.filter((line): line is string => line !== null).join("\n");
+}
+
+/** Tells the admins about a wish. Never throws: the wish is already stored. */
+async function pushWish(
+  deps: ReportsDeps,
+  report: Report,
+  log: ReturnType<typeof logger>,
+): Promise<void> {
+  if (deps.notify === undefined) return;
+  try {
+    const day = `wish_push:${report.at.slice(0, 10)}`;
+    if (!(await allowReport(deps.kv, day, WISH_PUSH_DAILY_CAP))) {
+      log.warn("wish push cap reached; listed only", { id: report.id });
+      return;
+    }
+    const delivered = await deps.notify(report);
+    if (delivered > 0) log.info("wish pushed", { id: report.id, delivered });
+    else log.warn("wish pushed to nobody; no admin has LINE linked", { id: report.id });
+  } catch (err) {
+    log.warn("wish push failed", { id: report.id, err: String(err) });
+  }
 }
 
 /**
@@ -233,6 +284,8 @@ export async function handleReportsApi(
     status: report.status,
     build: report.build,
   });
+  // Not awaited: whoever wrote it must not wait on LINE, or see it fail.
+  if (report.kind === "request") void pushWish(deps, report, log);
   return json({ ok: true, id: report.id }, 201);
 }
 

@@ -9,7 +9,9 @@ import {
   listReports,
   recordSystemReport,
   REPORT_DAILY_CAP,
+  reportPushText,
   type ReportsDeps,
+  WISH_PUSH_DAILY_CAP,
 } from "../reports.ts";
 import { getOrCreateUserByEmail, type WebUser } from "../users.ts";
 import { makeAuthIds } from "./users_test.ts";
@@ -144,6 +146,80 @@ Deno.test("reports: a wish from the help page is kind request", async () => {
     const [stored] = await listReports(kv);
     assertEquals(stored?.kind, "request");
     assertEquals(stored?.note, "終了した予約も一覧に残してほしい");
+  });
+});
+
+/** The wish push is not awaited by the handler, so tests wait for its log line. */
+async function logged(lines: string[], msg: string, times = 1) {
+  for (let i = 0; i < 200; i++) {
+    if (lines.filter((l) => l.includes(msg)).length >= times) return;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error(`never logged: ${msg}`);
+}
+
+Deno.test("reports: a wish is pushed, an error is not, and the daily cap only lists", async () => {
+  await withKv(async (kv) => {
+    const u = await user(kv, "mom@b.jp");
+    const who = { user: u, ledger: u.ledgerId };
+    const lines: string[] = [];
+    const pushed: string[] = [];
+    const deps: ReportsDeps = {
+      ...makeDeps(kv, lines),
+      notify: (r) => {
+        pushed.push(`${r.kind}:${r.note}`);
+        return Promise.resolve(1);
+      },
+    };
+    await handleReportsApi(post({ kind: "error", note: "動かない" }), deps, who);
+    for (let i = 1; i <= WISH_PUSH_DAILY_CAP; i++) {
+      await handleReportsApi(post({ kind: "request", note: `w${i}` }), deps, who);
+      await logged(lines, '"wish pushed"', i);
+    }
+    assertEquals(
+      (await handleReportsApi(post({ kind: "request", note: "over" }), deps, who)).status,
+      201,
+    );
+    await logged(lines, "wish push cap reached");
+    assertEquals(pushed, ["request:w1", "request:w2", "request:w3", "request:w4", "request:w5"]);
+    assertEquals((await listReports(kv, "request")).length, WISH_PUSH_DAILY_CAP + 1);
+  });
+});
+
+Deno.test("reports: a wish is stored and answered 201 even when the push fails", async () => {
+  await withKv(async (kv) => {
+    const u = await user(kv, "mom@b.jp");
+    const lines: string[] = [];
+    const deps: ReportsDeps = {
+      ...makeDeps(kv, lines),
+      notify: () => Promise.reject(new Error("line down")),
+    };
+    const res = await handleReportsApi(
+      post({ kind: "request", view: "profile", note: "ひみつの中身" }),
+      deps,
+      { user: u, ledger: u.ledgerId },
+    );
+    assertEquals(res.status, 201);
+    await logged(lines, "wish push failed");
+    assertEquals((await listReports(kv)).length, 1);
+    assertEquals(lines.some((l) => l.includes("ひみつの中身")), false);
+  });
+});
+
+Deno.test("reports: the pushed text says who wrote a wish, and a fault keeps its code", async () => {
+  await withKv(async (kv) => {
+    const deps = makeDeps(kv);
+    const fault = await recordSystemReport(deps, { code: "boot", path: "/", detail: "died" });
+    assertEquals(
+      reportPushText(fault, null),
+      "⚠ plancel: boot\n場所: /\ndied\nマイページ →「届いた報告」に全文があります。",
+    );
+    const wish = { ...fault, kind: "request" as const, note: "大きい字がいい" };
+    assertEquals(
+      reportPushText(wish, "母"),
+      "plancel: 母 からご意見・ご要望が届きました。\n大きい字がいい\nマイページ →「届いた報告」でも読めます。",
+    );
+    assertStringIncludes(reportPushText(wish, null), "plancel: ご意見・ご要望が届きました。");
   });
 });
 

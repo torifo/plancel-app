@@ -3916,16 +3916,24 @@
             <div class="pwa-status" id="pwaStatus" role="status" aria-live="polite"></div>
           </div>
 
+          <div class="sec" data-wish="profile">
+            <div class="sec-h">ご意見・ご要望</div>
+            <p class="hint" style="margin:0 0 8px">困ったこと、こうなってほしいことを、そのまま書いて送ってください。開発者が読みます。</p>
+            <textarea rows="4" aria-label="ご意見・ご要望" placeholder="例：終わった予約も一覧に残してほしい"></textarea>
+            <div class="help-acts"><button class="btn-ghost">送る</button></div>
+            <div class="hint" style="margin-top:6px" role="status" aria-live="polite"></div>
+          </div>
+
           <div class="sec">
             <div class="sec-h">セッション</div>
             <div class="hint" style="margin:0"><a id="logoutBtn" style="cursor:pointer;text-decoration:underline">ログアウト</a></div>
           </div>
 
           <!-- 管理者だけ（/auth/me の admin）。人の報告と、アプリ自身が見つけた異常が
-               ここに集まる。通知は出さない — 見に来る場所を一つにする（ADR-14）。 -->
+               ここに集まる（ADR-14）。ご要望と異常は LINE にも届く（本人 2026-12-14・09-14）。 -->
           <div class="sec" id="adminReportsSec" style="display:none">
             <div class="sec-h">届いた報告（管理者）</div>
-            <div class="hint" style="margin:0 0 8px">失敗の記録・ご要望・自動検知の異常。同じものは件数でまとめています。要望はここに並ぶだけで、取り入れるかどうかは読んでから決めます。</div>
+            <div class="hint" style="margin:0 0 8px">失敗の記録・ご要望・自動検知の異常。同じものは件数でまとめています。ご要望は、LINE を連携していれば LINE にも届きます（1日5件まで）。取り入れるかどうかは読んでから決めます。</div>
             <button class="btn-ghost" id="adminReportsLoad">読み込む</button>
             <div id="adminReportsList"></div>
           </div>
@@ -4100,12 +4108,12 @@
             </div>
           </details>
           </div>
-          <div class="sec">
+          <div class="sec" data-wish="help">
             <div class="sec-h">ご意見・ご要望</div>
             <p class="help-p">困ったこと、こうなってほしいことを、そのまま書いて送ってください。届いたものは開発者が読み、取り入れるかどうかを決めます。すぐに変わるとは限りません。</p>
-            <textarea id="wishText" rows="4" placeholder="例：終わった予約も一覧に残してほしい"></textarea>
-            <div class="help-acts"><button class="btn-ghost" id="wishSend">送る</button></div>
-            <div class="hint" id="wishMsg" style="margin-top:6px"></div>
+            <textarea rows="4" aria-label="ご意見・ご要望" placeholder="例：終わった予約も一覧に残してほしい"></textarea>
+            <div class="help-acts"><button class="btn-ghost">送る</button></div>
+            <div class="hint" style="margin-top:6px" role="status" aria-live="polite"></div>
           </div>
         </div>
       </section>
@@ -8717,25 +8725,29 @@
       openAdd();
     };
     // ご要望は同じ /api/reports に kind: "request" で。届くだけで、何かが変わるのは
-    // 開発者が決めてから（オーナー 2026-08-20）。
-    q("#wishSend").onclick = async () => {
-      const note = q("#wishText").value.trim();
-      const msg = q("#wishMsg");
-      if (!note) {
-        msg.textContent = "内容を書いてから送ってください。";
-        return;
-      }
-      q("#wishSend").disabled = true;
-      msg.textContent = "送っています…";
-      const r = await sendReport({ kind: "request", view: "help", note, build: await buildId() });
-      q("#wishSend").disabled = false;
-      if (r) {
-        q("#wishText").value = "";
-        msg.textContent = "ありがとうございます。届きました。";
-      } else {
-        msg.textContent = "送れませんでした。ログインし直すか、電波のよいところでもう一度お試しください。";
-      }
-    };
+    // 開発者が決めてから（オーナー 2026-08-20）。欄は使い方とマイページの2か所。
+    for (const sec of document.querySelectorAll("[data-wish]")) {
+      const text = sec.querySelector("textarea");
+      const btn = sec.querySelector("button");
+      const msg = sec.querySelector("[role=status]");
+      btn.onclick = async () => {
+        const note = text.value.trim();
+        if (!note) {
+          msg.textContent = "内容を書いてから送ってください。";
+          return;
+        }
+        btn.disabled = true;
+        msg.textContent = "送っています…";
+        const r = await sendReport({ kind: "request", view: sec.dataset.wish, note, build: await buildId() });
+        btn.disabled = false;
+        if (r) {
+          text.value = "";
+          msg.textContent = "ありがとうございます。届きました。";
+        } else {
+          msg.textContent = "送れませんでした。ログインし直すか、電波のよいところでもう一度お試しください。";
+        }
+      };
+    }
 
     const submitAdd = async () => {
       if (policyOnly) {
@@ -10278,7 +10290,7 @@
     // 個々のボタンの処理は ME（ログイン中の人）を前提にしているので、手前で受け止める。
     const GUEST_GATED = "#calBtn,#profileBtn,#bnCal,#bnProfile,#addBtn,#importBtn,#bnImport," +
       "[data-edit],[data-trip-add],[data-ride-add],[data-invite],[data-merge-keep]," +
-      "#helpStartImport,#helpStartAdd,#helpOpenLink,#wishSend";
+      "#helpStartImport,#helpStartAdd,#helpOpenLink,[data-wish] button";
     document.addEventListener("click", (e) => {
       if (!guestMode || !(e.target instanceof Element) || !e.target.closest(GUEST_GATED)) return;
       e.preventDefault();
