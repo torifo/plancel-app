@@ -2890,8 +2890,13 @@
       font-size: calc(12px * var(--fs));
       color: var(--ink-2);
     }
+    /* 箱の中の箱: 囲みの角丸14 − 線1 − すき間8 は囲みの半分を切るので、半分の7px。 */
     .alt .item {
       box-shadow: none;
+      border-radius: 7px;
+    }
+    .alt .item > summary:focus-visible {
+      border-radius: 7px;
     }
     .alt-row {
       display: flex;
