@@ -700,6 +700,16 @@
          （.rowbtn は nowrap なので、wrap がないとレールからはみ出す）。 */
       flex-wrap: wrap;
     }
+    /* 終わった旅を旅の軌跡へ送り出す札。急ぎの赤ではなく、明かりの色で目立たせる。 */
+    .rail-item.journey {
+      border-color: var(--lamp);
+      background: var(--lamp-soft);
+    }
+    a.rowbtn {
+      display: inline-flex;
+      align-items: center;
+      text-decoration: none;
+    }
     .rail-done {
       display: block;
       width: 100%;
@@ -5071,6 +5081,31 @@
       return latest === -Infinity ? Infinity : endOfJstDay(latest);
     }
     const isFinished = (r, now) => now > finishedAt(r);
+    // 終わった旅（オーナー 2026-12-22「Plancel は旅の直前まで。終わったら旅の軌跡へ」）。
+    // 旅行名ごとに、キャンセル済みでない予約が全部終わった旅を、新しく終わった順に。
+    function endedTrips(live, now) {
+      const by = new Map();
+      for (const r of live) if (r.trip) by.set(r.trip, [...(by.get(r.trip) || []), r]);
+      return [...by].filter(([, rows]) => rows.every((r) => isFinished(r, now)))
+        .map(([trip, rows]) => ({
+          trip,
+          n: rows.length,
+          startMs: Math.min(...rows.map(startMs)),
+          endMs: Math.max(...rows.map(finishedAt)),
+        }))
+        .sort((a, b) => b.endMs - a.endMs);
+    }
+    const jstYmd = (ms) => new Date(ms + JST_OFF_MS).toISOString().slice(0, 10);
+    // 旅の軌跡の「新しい旅」を、旅の名前と日程を入れた状態で開く（受け口は旅の軌跡の /trips/new）。
+    const JOURNEY_NEW = "https://wanderpath-journey.megu.riumu.net/trips/new";
+    function journeyHref(t) {
+      const start = Number.isNaN(t.startMs) ? "" : `&start=${jstYmd(t.startMs)}`;
+      return `${JOURNEY_NEW}?from=plancel&title=${encodeURIComponent(t.trip)}${start}&end=${jstYmd(t.endMs)}`;
+    }
+    const tripDates = (t) =>
+      Number.isNaN(t.startMs) || fmtDate(t.startMs) === fmtDate(t.endMs)
+        ? fmtDate(t.endMs)
+        : `${fmtDate(t.startMs)}〜${fmtDate(t.endMs)}`;
     function freeDeadline(r) {
       const st = stagesOf(r);
       if (unbooked(r)) return null; // 未予約: 見張る期限が無い
@@ -6031,7 +6066,8 @@
       renderDateScale(now);
       buildLookAlikes(active);
       buildUnits(active);
-      renderRail(active, finished.length + cancelled.length, now);
+      const ended = endedTrips(live, now);
+      renderRail(active, finished.length + cancelled.length, now, ended);
       q("#planList").innerHTML = [...new Set(data.map((r) => r.plan).filter(Boolean))].map((p) =>
         `<option value="${esc(p)}">`
       ).join("");
@@ -6350,6 +6386,17 @@
       }
       if (finished.length || cancelled.length || goneShared.length) {
         const sections = [];
+        if (ended.length) {
+          sections.push(`<h3>終わった旅（${ended.length}件）</h3>
+          <p class="hint">旅の記録は「旅の軌跡」に残せます。旅の名前と日程を入れた状態で開きます。</p>
+          ${
+            ended.map((t) =>
+              `<div class="resv"><div class="name">${esc(t.trip)}</div><div class="sub">${tripDates(t)} · 予約${t.n}件</div><a class="rowbtn" href="${
+                esc(journeyHref(t))
+              }" target="_blank" rel="noopener">旅の軌跡で振り返る ↗</a></div>`
+            ).join("")
+          }`);
+        }
         if (finished.length) {
           sections.push(`<h3>終わった予約（${finished.length}件）</h3>
           <p class="hint">日付が過ぎたものは台帳から外し、合計にも入れていません。データは残っているので、日付を直せば台帳に戻ります。</p>
@@ -6763,7 +6810,7 @@
     // やることレール: 要キャンセル → プランの決めどき → 規定の補完 → 処理済み
     // 今日やることの「ほかのやること」を開いているか（描き直しても開いたままにする）。
     let railMoreOpen = false;
-    function renderRail(active, doneCount, now) {
+    function renderRail(active, doneCount, now, ended = []) {
       if (!dataLoaded) {
         q("#todoCount").textContent = loadError === null ? "読み込み中" : "—";
         q("#rail").innerHTML = loadError === null ? `<div class="skel short" aria-hidden="true"></div>` : "";
@@ -6789,7 +6836,7 @@
       // ×（どうするか選ぶ）を付けて並べる。自分が外したもの（あとで・出さない）は並べず、
       // 下の「外しているやること」に回す。
       const hidden = [];
-      const pushTodo = (spec, html) => {
+      const pushTodo = (spec, html, into = items) => {
         todoSpecs.set(spec.key, spec);
         const off = todoOff.find((t) => t.key === spec.key);
         if (off) {
@@ -6799,8 +6846,24 @@
         const x = viewingDemo || !ME || ME.viewOnly
           ? ""
           : `<button class="iconbtn todo-x" data-todo-x="${esc(spec.key)}" aria-label="「${esc(spec.title)}」をどうするか選ぶ"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
-        items.push(html.replace(/^<div class="rail-item/, `<div class="has-x rail-item`).replace(/^(<div[^>]*>)/, `$1${x}`));
+        into.push(html.replace(/^<div class="rail-item/, `<div class="has-x rail-item`).replace(/^(<div[^>]*>)/, `$1${x}`));
       };
+      // 終わった旅は「旅の軌跡」へ送り出す（オーナー 2026-12-22：Plancel→旅の軌跡は強め、逆は紹介ぐらい）。
+      // 終わった次の日から14日、いちばん上に出す。急ぎではないので、急ぎの件数には入れない。
+      const journeys = [];
+      for (const t of ended) {
+        if (now - t.endMs > 14 * DAY) continue;
+        const href = journeyHref(t);
+        pushTodo(
+          { key: `journey:${t.trip}`, kind: "journey", title: `${t.trip} を旅の軌跡で振り返る`, href },
+          `<div class="rail-item journey"><div class="lb lamp">おかえりなさい</div><div class="tt"><b>${
+            esc(t.trip)
+          }</b></div><div class="ds">${tripDates(t)} · 予約${t.n}件。旅の記録は「旅の軌跡」へ。旅の名前と日程を入れた状態で開きます</div><div class="btns"><a class="rowbtn act" href="${
+            esc(href)
+          }" target="_blank" rel="noopener">旅の軌跡で振り返る ↗</a></div></div>`,
+          journeys,
+        );
+      }
       for (const r of active) {
         if (r.status !== "to_cancel") continue;
         const dl = freeDeadline(r);
@@ -7014,9 +7077,8 @@
       // 急ぎでないもの（いつでも・期限に余裕）は件数に入れないが、並んでいるのに
       // 「0件」とだけ出すと食い違って見えるので、並んでいる数も書く。
       const todo = items.filter((h) => !h.includes("rail-item soft")).length;
-      q("#todoCount").textContent = items.length > todo
-        ? `急ぎ ${todo}件 / 全${items.length}件`
-        : `${todo}件`;
+      const all = items.length + journeys.length;
+      q("#todoCount").textContent = all > todo ? `急ぎ ${todo}件 / 全${all}件` : `${todo}件`;
       // 並びは「急ぎ → 日時の決まったもの → いつでも」。種類ごとに足していたので、
       // 「早めに」の予約が「いつでも」の規定の後ろ（7枚目）に埋もれていた。同じ段の中は
       // 足した順のまま（安定ソート）。
@@ -7055,7 +7117,7 @@
           ).join("")
         }</ul></details>`
         : "";
-      q("#rail").innerHTML = (items.length ? items.join("") : railIdleHtml(active, now)) + moreHtml + offHtml +
+      q("#rail").innerHTML = journeys.join("") + (items.length ? items.join("") : railIdleHtml(active, now)) + moreHtml + offHtml +
         // 押すと下の履歴へ（下のナビの「終了」と同じ）。0件のときは飛び先が無いので押せなくする。
         `<button type="button" class="rail-done" data-goto-done${doneCount ? "" : " disabled"}>終了 ${doneCount}件</button>`;
       // 開いたまま操作すると描き直しで閉じてしまうので、開け閉めを覚えておく。
@@ -7845,6 +7907,10 @@
           go: r.shared ? (ideaOnly(r) ? "候補から消す" : "聞く") : "いらなくなったにする",
         });
         later(1);
+      } else if (spec.kind === "journey") {
+        opts.push({ value: "journey", label: "旅の軌跡で振り返る", desc: "旅の名前と日程を入れた状態で、新しいタブで開きます" });
+        later(3);
+        hide("もう出さない", "旅の軌跡を使わないとき。下の履歴の「終わった旅」からも開けます。");
       } else if (spec.kind === "short") {
         if (spec.canAdd) opts.push({ value: "add", label: "予約を足す", desc: "足りない人数分の予約を入れます" });
         if (spec.trip) opts.push({ value: "people", label: "旅行の人数を直す", desc: "人数が変わったとき" });
@@ -7856,6 +7922,7 @@
         options: opts,
         run: async (value, note) => {
           const o = opts.find((x) => x.value === value);
+          if (value === "journey") return void window.open(spec.href, "_blank", "noopener");
           if (value === "later") return setOff(spec, o.until, note);
           if (value === "hide") return setOff(spec, null, note);
           if (value === "booked") {
