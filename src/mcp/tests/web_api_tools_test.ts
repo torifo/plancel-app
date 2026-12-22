@@ -1,5 +1,6 @@
 import { assertEquals, assertStringIncludes } from "jsr:@std/assert@^1.0.19";
 import { buildWebApiServer } from "../web_api_tools.ts";
+import { VirtualClock } from "../../core/clock/virtual.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
@@ -30,6 +31,8 @@ async function withClient(
     baseUrl: "https://plancel.test",
     token: "tok-1",
     fetchFn,
+    // The rows here are dated around 2026-12-20; a real clock past that day hid them as finished.
+    clock: new VirtualClock("2026-12-10T00:00:00Z"),
   });
   const [clientT, serverT] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "0.0.0" });
