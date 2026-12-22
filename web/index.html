@@ -3851,9 +3851,9 @@
 
           <div class="sec">
             <div class="sec-h">プロフィール</div>
-            <label>表示名（他の人と同じでも OK）</label>
+            <label for="p_name">表示名（他の人と同じでも OK）</label>
             <input id="p_name" placeholder="例: たろう">
-            <label>ユーザーID（任意・半角英小文字 6〜20文字・ほかの人が使っているものは使えません）</label>
+            <label for="p_uid">ユーザーID（任意・半角英小文字 6〜20文字・ほかの人が使っているものは使えません）</label>
             <input id="p_uid" placeholder="例: planceluser">
             <div class="hint" style="margin:4px 0 0">設定しなくても使えます。設定すると、パスワードでログインするときにメールアドレスの代わりに使えるほか、共有や招待のときに相手がこの ID であなたを見つけられます。</div>
             <!-- 保存ボタンは保存する対象（プロフィール）の末尾・メール欄の上に置く
@@ -3875,12 +3875,12 @@
 
           <div class="sec">
             <div class="sec-h">ログイン方法</div>
-            <label>別のログイン用メールアドレス（iCloud など・任意）</label>
+            <label for="p_alt">別のログイン用メールアドレス（iCloud など・任意）</label>
             <input id="p_alt" type="email" placeholder="you@icloud.com">
             <div class="hint" style="margin:4px 0 0">直したら、上の「プロフィールを保存」を押してください。</div>
-            <label style="margin-top:16px">パスワード（設定するとメールアドレスでもログインできます）</label>
+            <label for="p_pw" style="margin-top:16px">パスワード（設定するとメールアドレスでもログインできます）</label>
             <input id="p_pw" type="password" placeholder="8文字以上" autocomplete="new-password">
-            <input id="p_pw2" type="password" placeholder="確認のためもう一度" autocomplete="new-password" style="margin-top:6px">
+            <input id="p_pw2" type="password" aria-label="パスワード（確認）" placeholder="確認のためもう一度" autocomplete="new-password" style="margin-top:6px">
             <div class="modal-foot"><button class="btn-ghost" id="passwordSave">パスワードを設定・変更</button></div>
           </div>
 
@@ -3899,7 +3899,7 @@
           <div class="sec" id="mailSec" style="display:none">
             <div class="sec-h">メールを転送して予約を取り込む</div>
             <p class="hint" style="margin:0 0 8px">予約確認メールを下のアドレスに転送すると、中身を読み取って台帳に「候補」として並びます。本文を貼り付けなくても、転送するだけで入ります。</p>
-            <input id="mailAddr" readonly style="font-size:calc(12px * var(--fs))">
+            <input id="mailAddr" readonly aria-label="転送先のメールアドレス" style="font-size:calc(12px * var(--fs))">
             <div class="hint" style="margin:4px 0 0">
               <a id="mailCopy" style="cursor:pointer;text-decoration:underline">アドレスをコピー</a> ·
               <a id="mailRotate" style="cursor:pointer;text-decoration:underline">アドレスを再発行（漏れたとき）</a>
@@ -4149,7 +4149,7 @@
     <div class="overlay" id="addOverlay">
       <div class="modal">
         <div
-          class="modal-head"><h3 id="addTitle">予約を追加</h3><button class="x" data-close>×</button></div>
+          class="modal-head"><h3 id="addTitle">予約を追加</h3><button class="x" data-close aria-label="閉じる">×</button></div>
         <div class="parse-note"
           id="parseNote">自動で読み取った内容です。確認・修正して登録してください。</div>
         <!-- 種類を最初に選ぶ。選んだ種類で、名前・日付・区間の呼び方と例が切り替わる
@@ -4224,8 +4224,8 @@
           <button type="button" class="btn-ghost bk-add" id="bkAdd">＋別に取った予約を足す</button>
           <div class="hint" id="bkHint" style="margin:4px 0 0">4人で行って2人ずつしか取れなかった便などは、予約ごとに行を足して人数・金額・予約番号を入れます。一覧では1つの便の下に並びます。人数が空なら全員分とみなします。</div>
           <div class="hint" id="fareHint" style="margin:4px 0 0">JAL の運賃を選ぶと、その運賃のキャンセル規定が下に入ります（違えば直せます）。</div>
-        <label class="pol-lb">キャンセル料</label>
-        <div class="pol-modes" id="polModes">
+        <label class="pol-lb" id="polModesLb">キャンセル料</label>
+        <div class="pol-modes" id="polModes" role="group" aria-labelledby="polModesLb">
           <button type="button" class="pol-mode" data-pol="unknown">不明（あとで）</button>
           <button type="button" class="pol-mode" data-pol="none">いつでも無料</button>
           <button type="button" class="pol-mode" data-pol="free24">前日まで無料</button>
@@ -4289,7 +4289,7 @@
     <!-- Import chooser -->
     <div class="overlay" id="importOverlay">
       <div class="modal">
-        <div class="modal-head"><h3 id="importTitle">予約を取り込む</h3><button class="x" data-close>×</button></div>
+        <div class="modal-head"><h3 id="importTitle">予約を取り込む</h3><button class="x" data-close aria-label="閉じる">×</button></div>
         <p class="hint"
           style="margin-bottom:14px">お持ちの予約情報をそのまま使えます。読み取れないものは自分で入力できます。</p>
         <div class="import-opt" data-imp="mail">
@@ -4308,7 +4308,7 @@
           <div
             class="d">予約確認メールを、あなた専用のアドレスに転送するだけ。開いて本文を貼る手間がありません。<b>確認画面は出ません</b>——読み取れた時点で候補として台帳に並ぶので、あとから台帳で直してください。</div>
           <div id="impForwardBox" style="display:none">
-            <input id="impMailAddr" readonly style="font-size:calc(12px * var(--fs));margin-top:8px">
+            <input id="impMailAddr" readonly aria-label="転送先のメールアドレス" style="font-size:calc(12px * var(--fs));margin-top:8px">
             <div class="hint" style="margin:4px 0 0">
               <a id="impMailCopy" style="cursor:pointer;text-decoration:underline">アドレスをコピー</a> · 人に教えないでください（再発行はマイページ）
             </div>
@@ -4346,10 +4346,10 @@
     <div class="overlay" id="pasteOverlay">
       <div class="modal">
         <div
-          class="modal-head"><h3>予約確認メールを貼り付け</h3><button class="x" data-close>×</button></div>
+          class="modal-head"><h3>予約確認メールを貼り付け</h3><button class="x" data-close aria-label="閉じる">×</button></div>
         <p class="hint"
           style="margin-bottom:10px">確認メールの本文を貼り付けてください。電話番号・メールアドレスは、送る前に自動で伏せ字にします。</p>
-        <textarea id="pasteText" rows="10" placeholder="ここにメール本文を貼り付け"></textarea>
+        <textarea id="pasteText" rows="10" aria-label="予約確認メールの本文" placeholder="ここにメール本文を貼り付け"></textarea>
         <div class="modal-foot"><button class="btn-primary" id="pasteSubmit">読み取る</button></div>
       </div>
     </div>
@@ -4358,7 +4358,7 @@
          記録済み。補足は任意で、書かれたぶんだけ後から足す。 -->
     <div class="overlay" id="reportOverlay">
       <div class="modal">
-        <div class="modal-head"><h3>うまくいきませんでした</h3><button class="x" data-close>×</button></div>
+        <div class="modal-head"><h3>うまくいきませんでした</h3><button class="x" data-close aria-label="閉じる">×</button></div>
         <p id="reportText" style="margin:0 0 10px"></p>
         <p class="hint" id="reportSent" style="margin-bottom:10px">開発者に伝えています…</p>
         <label for="reportNote">何をしようとしていましたか？（任意）</label>
@@ -4376,7 +4376,7 @@
          （オーナー 2026-07-27）。解析パイプラインと呼び先は変えていない。 -->
     <div class="overlay" id="icsHelpOverlay">
       <div class="modal">
-        <div class="modal-head"><h3><span class="back-link" id="icsHelpBack">‹ 戻る</span>カレンダーから取り込み</h3><button class="x" data-close>×</button></div>
+        <div class="modal-head"><h3><span class="back-link" id="icsHelpBack">‹ 戻る</span>カレンダーから取り込み</h3><button class="x" data-close aria-label="閉じる">×</button></div>
         <p class="hint" id="icsLeadPhone" style="display:none;margin-bottom:8px">スマホからは .ics ファイルを書き出せないアプリが多いので、<b>スクショ読み取り</b>が一番早いです。予定の一覧が写った画面を撮って選ぶだけで登録できます。</p>
         <ul class="ics-lead" id="icsAppsPhone" style="display:none">
           <li>🌳 <b>TimeTree</b>: スマホから .ics を書き出す方法はありません。スクショで取り込みます。</li>
@@ -4414,7 +4414,7 @@
     <div class="overlay" id="icsOverlay">
       <div class="modal">
         <div
-          class="modal-head"><h3>カレンダーから取り込み</h3><button class="x" data-close>×</button></div>
+          class="modal-head"><h3>カレンダーから取り込み</h3><button class="x" data-close aria-label="閉じる">×</button></div>
         <p class="hint"
           style="margin-bottom:10px">今後の予定が見つかりました。取り込むものを選んでください（「候補」・キャンセル規定「不明」で登録され、あとから編集できます）。</p>
         <div id="icsList" style="max-height:320px;overflow:auto"></div>
@@ -4438,12 +4438,12 @@
         <p class="hint" style="margin-bottom:14px">予約台帳はアカウントごとに保存されます。Google でログインするか、メールアドレス（またはユーザーID）とパスワードでログインしてください。初めてのときは「新規登録」で作れます。</p>
         <button class="btn-primary" id="googleLoginBtn" style="width:100%">Google でログイン</button>
         <div class="hint" style="text-align:center;margin:10px 0">— またはメールアドレス・ユーザーIDで —</div>
-        <label>メールアドレスまたはユーザーID</label>
+        <label for="loginEmail">メールアドレスまたはユーザーID</label>
         <input id="loginEmail" placeholder="you@example.com ／ planceluser" autocomplete="username">
-        <label>パスワード（8文字以上）</label>
+        <label for="loginPassword">パスワード（8文字以上）</label>
         <input id="loginPassword" type="password" autocomplete="current-password">
         <div id="pwConfirmRow" style="display:none">
-          <label>パスワード（確認）</label>
+          <label for="loginPassword2">パスワード（確認）</label>
           <input id="loginPassword2" type="password" autocomplete="new-password">
         </div>
         <div class="modal-foot" style="gap:8px">
@@ -4478,7 +4478,7 @@
     <!-- デモで、登録が要る操作を押したとき -->
     <div class="overlay" id="guestGateOverlay">
       <div class="modal" style="max-width:400px">
-        <div class="modal-head"><h3>続きは登録すると使えます</h3><button class="x" data-close>×</button></div>
+        <div class="modal-head"><h3>続きは登録すると使えます</h3><button class="x" data-close aria-label="閉じる">×</button></div>
         <p style="margin:0 0 6px" id="guestGateText">予約の追加・編集、メールやスクショからの取り込み、LINE・カレンダー連携、家族共有は登録すると使えます。</p>
         <p class="hint" style="margin:0 0 14px">見本の予約で「確定」「キャンセルした」「比べる」などを試せます。操作は保存されません。</p>
         <div class="modal-foot" style="gap:8px">
@@ -4492,7 +4492,7 @@
          締切リマインドは LINE で届くので、通知の動線を①に置く（オーナー 2026-07-27）。 -->
     <div class="overlay" id="calOverlay">
       <div class="modal">
-        <div class="modal-head"><h3>連携と通知</h3><button class="x" data-close>×</button></div>
+        <div class="modal-head"><h3>連携と通知</h3><button class="x" data-close aria-label="閉じる">×</button></div>
 
         <div class="sec" id="calLineSec" style="margin-top:0;padding-top:0;border-top:none">
           <div class="sec-h">① 無料キャンセル期限のお知らせを LINE で受け取る</div>
@@ -4557,7 +4557,7 @@
           <div class="sec-h">④ Claude（PC）を承認する</div>
           <p class="hint" style="margin:0 0 8px">PC の Claude に「plancel と連携して」と頼むと、8文字のコードが出ます。そのコードをここに入れて承認すると、その PC の Claude がこの台帳を読み書きできます。</p>
           <div class="pair-row">
-            <input id="pairCode" inputmode="latin" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="例: WXYZ-2345" maxlength="12" style="font-family:ui-monospace,monospace;letter-spacing:.08em">
+            <input id="pairCode" aria-label="Claude（PC）に出たコード" inputmode="latin" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="例: WXYZ-2345" maxlength="12" style="font-family:ui-monospace,monospace;letter-spacing:.08em">
             <button class="btn-ghost" id="pairLookup">確認</button>
           </div>
           <div class="hint" id="pairMsg" style="margin:6px 0 0"></div>
@@ -4587,7 +4587,7 @@
     <!-- 同じ日程の宿を比べる -->
     <div class="overlay" id="compareOverlay">
       <div class="modal" style="max-width:640px">
-        <div class="modal-head"><h3 id="cmpTitle">同じ日程の宿を比べる</h3><button class="x" data-close>×</button></div>
+        <div class="modal-head"><h3 id="cmpTitle">同じ日程の宿を比べる</h3><button class="x" data-close aria-label="閉じる">×</button></div>
         <div id="cmpBody"></div>
       </div>
     </div>
@@ -4595,9 +4595,9 @@
     <!-- Invite / share modal -->
     <div class="overlay" id="inviteOverlay">
       <div class="modal" style="max-width:440px">
-        <div class="modal-head"><h3>予約に招待</h3><button class="x" data-close>×</button></div>
+        <div class="modal-head"><h3>予約に招待</h3><button class="x" data-close aria-label="閉じる">×</button></div>
         <p class="hint" style="margin-bottom:8px">メールアドレスまたはユーザーID（完全一致）で検索して追加します。追加された相手の台帳にこの予約が共有表示され、期限のお知らせもその方の LINE（未連携ならメール）に届きます。</p>
-        <label>メールアドレスまたはユーザーID</label>
+        <label for="inv_q">メールアドレスまたはユーザーID</label>
         <div style="display:flex;gap:8px">
           <input id="inv_q" placeholder="you@example.com ／ planceluser" style="flex:1" autocomplete="off">
           <button class="btn-primary" id="inv_add" style="flex:0 0 auto;white-space:nowrap">検索して追加</button>
@@ -4629,7 +4629,7 @@
     <!-- 旅行の共有 -->
     <div class="overlay" id="tripShareOverlay">
       <div class="modal" style="max-width:440px">
-        <div class="modal-head"><h3 id="ts_title">旅行を共有</h3><button class="x" data-close>×</button></div>
+        <div class="modal-head"><h3 id="ts_title">旅行を共有</h3><button class="x" data-close aria-label="閉じる">×</button></div>
         <p class="hint" id="ts_lead" style="margin-bottom:8px"></p>
         <div id="ts_invite">
           <label for="ts_q">メールアドレスまたはユーザーID</label>
@@ -8267,9 +8267,9 @@
       const unit = (u, sel) =>
         `<option value="${u}"${sel === u ? " selected" : ""}>${u === "d" ? "日前" : "時間前"}</option>`;
       q("#pol_stages").innerHTML = polRows.map((row, i) =>
-        `<div class="pol-line pol-stage"><span class="pol-in"><input type="number" min="0" max="8784" step="1" inputmode="numeric" data-n="${i}" value="${row.n}"><select data-u="${i}">${
+        `<div class="pol-line pol-stage"><span class="pol-in"><input type="number" min="0" max="8784" step="1" inputmode="numeric" data-n="${i}" value="${row.n}" aria-label="${i + 1}段目の期限の数"><select data-u="${i}" aria-label="${i + 1}段目の期限が日前か時間前か">${
           unit("d", row.u)
-        }${unit("h", row.u)}</select></span><span class="lb">まで</span><span class="pol-in"><input type="number" min="0" max="${row.k === "yen" ? POL_MAX_YEN : 100}" step="1" inputmode="numeric" data-p="${i}" value="${row.pct}" aria-label="キャンセル料"><select data-k="${i}" aria-label="単位">${
+        }${unit("h", row.u)}</select></span><span class="lb">まで</span><span class="pol-in"><input type="number" min="0" max="${row.k === "yen" ? POL_MAX_YEN : 100}" step="1" inputmode="numeric" data-p="${i}" value="${row.pct}" aria-label="${i + 1}段目のキャンセル料"><select data-k="${i}" aria-label="${i + 1}段目のキャンセル料の単位">${
           kind("pct", row.k)
         }${kind("yen", row.k)}</select></span><button type="button" class="pol-x" data-x="${i}" aria-label="この段階を消す">×</button></div>`
       ).join("");
