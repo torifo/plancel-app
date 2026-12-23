@@ -9516,6 +9516,8 @@
       hidePairBox();
       pairNote("");
       renderDevices();
+      // 閲覧専用のセッションには購読 URL が渡らない（/auth/me の icsPath が null）。節ごと隠す。
+      q("#icsUrl").closest(".sec").style.display = ME.icsPath ? "" : "none";
       q("#icsUrl").value = location.origin + ME.icsPath;
       const st = q("#gcalStatus");
       const btn = q("#gcalConnectBtn");
