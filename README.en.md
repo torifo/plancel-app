@@ -123,3 +123,9 @@ authorization now, so production does not need it; still required by the standal
 `deno task line`), `RESEND_API_KEY` (EmailNotifier; from/to are constructor-injected).
 
 Phase 1 is personal + family use on a **¥0 budget** (free tiers only). Public release is Phase 2.
+
+## License
+
+© 2026 torifo. All rights reserved.
+
+No part of this project may be used, modified, or redistributed without permission.
