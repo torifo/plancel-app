@@ -1484,6 +1484,7 @@
       margin-top: 20px;
       display: flex;
       justify-content: center;
+      gap: 8px;
     }
     .modal-foot .btn-primary {
       padding: calc(11px * var(--fs)) 40px;
@@ -4446,7 +4447,7 @@
           <label for="loginPassword2">パスワード（確認）</label>
           <input id="loginPassword2" type="password" autocomplete="new-password">
         </div>
-        <div class="modal-foot" style="gap:8px">
+        <div class="modal-foot">
           <button class="btn-primary" id="pwLoginBtn" style="flex:1">ログイン</button>
           <button class="btn-ghost" id="registerBtn" style="flex:1">新規登録</button>
         </div>
@@ -4467,7 +4468,7 @@
       <div class="modal" style="max-width:440px">
         <div class="intro-step" id="introStep" aria-live="polite"></div>
         <div class="intro-dots" id="introDots" aria-hidden="true"></div>
-        <div class="modal-foot" style="gap:8px">
+        <div class="modal-foot">
           <button class="btn-ghost" id="introSkip" style="flex:1" aria-label="紹介をスキップしてデモを見る">スキップ</button>
           <button class="btn-primary" id="introNext" style="flex:1">次へ</button>
         </div>
@@ -4481,7 +4482,7 @@
         <div class="modal-head"><h3>続きは登録すると使えます</h3><button class="x" data-close aria-label="閉じる">×</button></div>
         <p style="margin:0 0 6px" id="guestGateText">予約の追加・編集、メールやスクショからの取り込み、LINE・カレンダー連携、家族共有は登録すると使えます。</p>
         <p class="hint" style="margin:0 0 14px">見本の予約で「確定」「キャンセルした」「比べる」などを試せます。操作は保存されません。</p>
-        <div class="modal-foot" style="gap:8px">
+        <div class="modal-foot">
           <button class="btn-ghost" data-close style="flex:1">デモに戻る</button>
           <button class="btn-primary" id="guestGateLogin" style="flex:1">ログイン・新規登録</button>
         </div>
@@ -4550,23 +4551,23 @@
           <div class="modal-foot" style="margin-top:8px"><button class="btn-primary" id="gcalConnectBtn">Google カレンダーと連携する</button></div>
         </div>
 
-        <!-- ④ デバイス承認（issue #1、RFC 8628 型）。PC の Claude が出したコードを、ログイン済みの
+        <!-- ④ デバイス承認（issue #1、RFC 8628 型）。PC の Claude や旅の軌跡が出したコードを、ログイン済みの
              この画面で承認する。コードは URL からは決して受け取らない（フィッシング耐性）。
              表示する「要求元」は相手の名乗りであって身元ではない。 -->
         <div class="sec" id="pairSec">
-          <div class="sec-h">④ Claude（PC）を承認する</div>
-          <p class="hint" style="margin:0 0 8px">PC の Claude に「plancel と連携して」と頼むと、8文字のコードが出ます。そのコードをここに入れて承認すると、その PC の Claude がこの台帳を読み書きできます。</p>
+          <div class="sec-h">④ Claude（PC）・旅の軌跡を承認する</div>
+          <p class="hint" style="margin:0 0 8px">PC の Claude に「plancel と連携して」と頼むか、旅の軌跡の設定で「Plancel とつなぐ」をオンにすると、8文字のコードが出ます。そのコードをここに入れて承認すると、コードを出した相手がこの台帳を読み書きできます。</p>
           <div class="pair-row">
-            <input id="pairCode" aria-label="Claude（PC）に出たコード" inputmode="latin" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="例: WXYZ-2345" maxlength="12" style="font-family:ui-monospace,monospace;letter-spacing:.08em">
+            <input id="pairCode" aria-label="Claude（PC）か旅の軌跡に出たコード" inputmode="latin" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="例: WXYZ-2345" maxlength="12" style="font-family:ui-monospace,monospace;letter-spacing:.08em">
             <button class="btn-ghost" id="pairLookup">確認</button>
           </div>
           <div class="hint" id="pairMsg" style="margin:6px 0 0"></div>
           <div class="pair-box" id="pairBox" style="display:none">
             <div class="pair-line">要求元（名乗り）: <b id="pairClient"></b></div>
             <div class="pair-line">要求時刻: <span id="pairWhen"></span> · <span id="pairLeft" role="status" aria-live="polite"></span></div>
-            <div class="pair-line">承認すると <b id="pairAccount"></b> の台帳を、この PC の Claude が読み書きできます。</div>
-            <div class="pair-warn">⚠ いまあなた自身が PC で Claude を操作していないなら、承認しないでください。</div>
-            <label for="pairName" style="margin-top:8px">この PC の名前（任意）</label>
+            <div class="pair-line">承認すると <b id="pairAccount"></b> の台帳を、コードを出した相手が読み書きできます。</div>
+            <div class="pair-warn">⚠ いま自分で出したコードだけを承認してください。人から送られてきたコードは承認しないでください。</div>
+            <label for="pairName" style="margin-top:8px">下の一覧に出す名前（任意）</label>
             <input id="pairName" placeholder="例: 自宅の MacBook" maxlength="60">
             <div class="modal-foot" style="margin-top:8px">
               <button class="btn-ghost" id="pairDeny">拒否</button>
@@ -9975,7 +9976,7 @@
       const left = Math.max(0, Math.ceil((pairUntil - Date.now()) / 1000));
       if (left === 0) {
         stopPairCountdown();
-        q("#pairLeft").textContent = "期限切れ。PC 側でもう一度コードを出してください";
+        q("#pairLeft").textContent = "期限切れ。もう一度コードを出してください";
         q("#pairApprove").disabled = true;
         return;
       }
@@ -10017,7 +10018,7 @@
       ).join("");
       box.querySelectorAll("[data-revoke]").forEach((a) => {
         a.onclick = async () => {
-          if (!confirm("このデバイスのトークンを失効します。そのデバイスの Claude からは操作できなくなります。")) return;
+          if (!confirm("この承認を取り消します。その相手からは台帳を使えなくなります。")) return;
           const r = await fetch("/auth/tokens/" + encodeURIComponent(a.dataset.revoke), { method: "DELETE" });
           if (!r.ok) {
             failed(Object.assign(new Error("HTTP " + r.status), { status: r.status, path: "/auth/tokens" }), "失効できませんでした。");
@@ -10035,7 +10036,7 @@
     q("#pairLookup").onclick = async () => {
       const code = q("#pairCode").value.trim();
       if (!code) {
-        pairNote("PC に出ているコードを入力してください。", "err");
+        pairNote("コードを入力してください。", "err");
         return;
       }
       pairNote("確認しています…");
@@ -10101,7 +10102,7 @@
         hidePairBox();
         q("#pairCode").value = "";
         pairNote(verb === "approve"
-          ? "承認しました。PC 側の Claude は、次の操作から台帳を使えます。"
+          ? "承認しました。コードを出した画面に戻ると、続きができます。"
           : "拒否しました。", "ok");
         await renderDevices();
         return;
@@ -10113,12 +10114,12 @@
         return;
       }
       if (res.status === 409) {
-        pairNote("このコードは、もう承認か取り消しが済んでいます。PC の方でもう一度コードを出してください。", "err");
+        pairNote("このコードは、もう承認か取り消しが済んでいます。もう一度コードを出してください。", "err");
         hidePairBox();
         return;
       }
       if (res.status === 404) {
-        pairNote("期限切れです。PC 側でもう一度コードを出してください。", "err");
+        pairNote("期限切れです。もう一度コードを出してください。", "err");
         hidePairBox();
         return;
       }

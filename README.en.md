@@ -84,7 +84,7 @@ claude mcp add plancel -e PLANCEL_API_URL=https://plancel-app.torifo.deno.net --
   --unstable-temporal --unstable-kv /path/to/plancel/src/mcp/main.ts
 ```
 
-The first request shows an 8-character code; open plancel on your phone → 連携 → "④ Claude（PC）を承認する", type the code and approve. The token lives only in `~/.config/plancel/credentials.json` (0600) — never in the chat or the MCP config.
+The first request shows an 8-character code; open plancel on your phone → 連携 → "④ Claude（PC）・旅の軌跡を承認する", type the code and approve. The token lives only in `~/.config/plancel/credentials.json` (0600) — never in the chat or the MCP config.
 
 For the local core ledger only, leave the URL off:
 

@@ -261,7 +261,10 @@ Deno.test("pairing: an unpaired tool call returns the code and instructions at o
     const r = await client.callTool({ name: "list_reservations", arguments: {} });
     assertEquals((r as { isError?: boolean }).isError, true);
     assertStringIncludes(textOf(r), "WXYZ-2345");
-    assertStringIncludes(textOf(r), "④ Claude（PC）を承認する");
+    // The steps quote the web UI's own heading, so read it from there.
+    const html = await Deno.readTextFile(new URL("../../../web/index.html", import.meta.url));
+    const heading = /id="pairSec">\s*<div class="sec-h">([^<]+)</.exec(html)?.[1] ?? "(no heading)";
+    assertStringIncludes(textOf(r), heading);
     // The token never appears, and the ledger API was never hit.
     assertEquals(calls.length, 0);
     assertEquals(events, ["start"]);

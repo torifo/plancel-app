@@ -335,7 +335,7 @@ export function pairingInstructions(state: PairingStateView): string {
         `  コード: ${state.userCode}`,
         "",
         "  1. スマホで plancel を開く（ログイン済みのアカウントで）",
-        "  2. 下のメニュー「連携」→「④ Claude（PC）を承認する」",
+        "  2. 下のメニュー「連携」→「④ Claude（PC）・旅の軌跡を承認する」",
         "  3. 上のコードを入力して「確認」→ 要求元と時刻を見て「承認する」",
         "",
         "承認が済んだら、同じ操作をもう一度頼んでください。コードは10分で失効します。",

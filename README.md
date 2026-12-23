@@ -79,7 +79,7 @@ claude mcp add plancel -e PLANCEL_API_URL=https://plancel-app.torifo.deno.net --
   --unstable-temporal --unstable-kv /path/to/plancel/src/mcp/main.ts
 ```
 
-最初に「予約を見せて」と頼むと 8 文字のコードが出るので、スマホの plancel →「連携」→「④ Claude（PC）を承認する」に入力して承認します。トークンは `~/.config/plancel/credentials.json`（0600）にだけ置かれ、会話にも設定にも出ません。
+最初に「予約を見せて」と頼むと 8 文字のコードが出るので、スマホの plancel →「連携」→「④ Claude（PC）・旅の軌跡を承認する」に入力して承認します。トークンは `~/.config/plancel/credentials.json`（0600）にだけ置かれ、会話にも設定にも出ません。
 
 Codex（CLI・アプリ）から使うときも同じサーバーを登録します。連携は PC ごとに1回で、Claude で承認済みならそのまま繋がります（資格情報ファイルを共有するため）:
 
