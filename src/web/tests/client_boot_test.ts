@@ -205,6 +205,8 @@ Deno.test("client: the boot beacon is the first inline script and runs on its ow
   const beaconSrc = scripts[0]![1]!;
   assertEquals(beaconSrc.includes("/api/beacon"), true);
   assertEquals(beaconSrc.includes("__plancelBooted"), true);
+  // A font or an image that did not arrive reaches capturing listeners only, and the page is up without it.
+  assertEquals(/\},\s*true\s*\)/.test(beaconSrc), false);
   const globals = makeGlobals();
   const names = Object.keys(globals);
   new Function(...names, beaconSrc)(...names.map((n) => globals[n]));
