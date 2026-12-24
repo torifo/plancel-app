@@ -296,8 +296,8 @@ if (import.meta.main) {
   };
 
   // Web-ledger deadline notifications (owner 2026-07-25). Delivery: Resend
-  // when configured (same shape as sendMagicLink), else a console log line.
-  const notifyLog = logger("web.notify");
+  // when configured (same shape as sendMagicLink). Null without it: whoever has
+  // no LINE link then stays due instead of being marked as told.
   const webNotifySend = resendKey !== undefined && emailFrom !== undefined
     ? async (email: string, subject: string, text: string) => {
       const res = await fetch("https://api.resend.com/emails", {
@@ -311,14 +311,11 @@ if (import.meta.main) {
       if (!res.ok) throw new Error(`web notify send failed: http ${res.status}`);
       await res.body?.cancel();
     }
-    : (email: string, subject: string, text: string) => {
-      notifyLog.info("deadline notification (console fallback)", { email, subject, text });
-      return Promise.resolve();
-    };
+    : null;
   const webNotifyBaseUrl = baseUrl ?? "https://plancel-app.torifo.deno.net";
   // LINE v2 #1: each user reads their own deadline reminders in LINE, not mail.
   // Needs only the channel token — the push target is the ledger owner's own
-  // linked LINE account; users without a link keep the email/console route.
+  // linked LINE account; users without a link keep the email route.
   const webNotifyLine = lineClient !== null
     ? {
       push: (lineUserId: string, text: string) =>
@@ -364,6 +361,7 @@ if (import.meta.main) {
   };
   log.info("web deadline notify channel", {
     line: webNotifyLine !== null,
+    mail: webNotifySend !== null,
     emailDailyCap,
     guaranteed: allowedEmails.size,
   });

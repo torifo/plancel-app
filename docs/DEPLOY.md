@@ -146,7 +146,7 @@ TOKEN/SECRET/KEY を含む名前は Deploy が自動で secret 扱いにする�
 | `PLANCEL_ADMIN_EMAILS`                      | 任意         | 管理者アドレス。`/auth/me` に userCount と 100人警告が付く。予約語 uid を取れるのもこのアカウントのみ                                       |
 | `PLANCEL_DEV_USER`                          | ローカルのみ | OAuth を踏まず、全リクエストをこの email のユーザーとして扱う（本番では設定しない）                                                         |
 | `PLANCEL_ADMIN_TOKEN`                       | 任意         | 本番スモーク用。`x-plancel-admin` ヘッダと一致すれば `x-plancel-token` を台帳として直接使える                                               |
-| `RESEND_API_KEY` / `PLANCEL_EMAIL_FROM`     | 任意         | **メールログイン（マジックリンク）**の前提。両方揃うと `/auth/email` が有効化。未設定ならマジックリンクは休眠（コードは残るが送信されない）。`RESEND_API_KEY` は**受信メール本文の読み出し（§3.1）にも必要** |
+| `RESEND_API_KEY` / `PLANCEL_EMAIL_FROM`     | 任意         | **メールログイン（マジックリンク）**の前提。両方揃うと `/auth/email` が有効化。未設定ならマジックリンクは休眠（コードは残るが送信されない）。**未設定のあいだは、LINE をつないでいない人に期限のお知らせも届かない**（消さずに取っておき、LINE をつないだら届く。画面の「今日やること」にも出る）。`RESEND_API_KEY` は**受信メール本文の読み出し（§3.1）にも必要** |
 
 ### 取り込み・通知・LINE（既存）
 

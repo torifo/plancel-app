@@ -662,6 +662,8 @@ export async function handleAuthApi(req: Request, deps: AuthDeps, ip = ""): Prom
       // Only whether a LINE account is linked — the raw LINE userId is an
       // identifier for the messaging platform and never leaves the server.
       line: { linked: user.lineUserId !== null },
+      // False = this server sends no mail, so an account with no LINE hears of no deadline.
+      mailOn: deps.sendMagicLink !== null,
       displayName: user.displayName,
       uid: user.uid,
       altEmail: user.altEmail,

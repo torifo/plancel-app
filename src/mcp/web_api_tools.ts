@@ -957,7 +957,7 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
     {
       description:
         "共有されている（他の人が持ち主の）予約に、キャンセルか確定を提案する。確定と、まだお店にキャンセルしていない予約をどうするかは持ち主が決めるので、" +
-        "提案は持ち主の台帳に印として残り、持ち主に LINE（未連携ならメール）で届く。予約そのものは変わらない。" +
+        "提案は持ち主の台帳に印として残り、持ち主が LINE をつないでいれば LINE で届く。予約そのものは変わらない。" +
         "自分の予約には使わない（そのまま confirm_reservation / cancel_reservation などで変えられる。" +
         "家族から届いた提案に答えるのは answer_suggestion）。" +
         "どちらを提案するかはユーザーが決めることなので、聞かずに呼ばない",

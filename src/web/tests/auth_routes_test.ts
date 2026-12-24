@@ -136,6 +136,7 @@ Deno.test("google login: start redirects with PKCE, callback creates user + sess
     assertEquals(body.email, "g@example.com");
     assertEquals(body.google, true);
     assertStringIncludes(body.icsPath, "/calendar/");
+    assertEquals(body.mailOn, false); // these deps send no mail
   });
 });
 

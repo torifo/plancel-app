@@ -73,13 +73,13 @@ export interface NotifyDeps {
   nowMs: number;
   /** Link the e-mail points at (PLANCEL_BASE_URL or the production URL). */
   baseUrl: string;
-  /** Delivery sink (Resend or console) — injected so tests can capture. */
-  send(email: string, subject: string, text: string): Promise<void>;
+  /** Mail sink (Resend), injected so tests can capture. Null when this server has no mail set up. */
+  send: ((email: string, subject: string, text: string) => Promise<void>) | null;
   /**
    * LINE push route (LINE v2 #1). Present whenever a channel token is
    * configured — the target is per user: a ledger owner with a linked LINE
    * account (`user.lineUserId`) is pushed to and bypasses `send`; everyone
-   * else keeps the email/console route.
+   * else keeps the email route.
    */
   line?: { push: (lineUserId: string, text: string) => Promise<void> };
   /**
@@ -267,6 +267,13 @@ async function collectDue(deps: NotifyDeps, user: WebUser): Promise<Collected> {
   return { due, unreadable };
 }
 
+/**
+ * True when `user` has no LINE link and this server sends no mail. The sweeps
+ * leave everything as untold then, so linking LINE later still delivers it.
+ */
+const outOfReach = (deps: NotifyDeps, user: WebUser): boolean =>
+  deps.send === null && (deps.line === undefined || user.lineUserId === null);
+
 async function readEmailCount(kv: Deno.Kv, date: string): Promise<number> {
   const v = (await kv.get([EMAIL_QUOTA, date])).value;
   return typeof v === "number" && Number.isFinite(v) ? v : 0;
@@ -295,6 +302,7 @@ export async function sweepDeadlineNotifications(deps: NotifyDeps): Promise<numb
   // sits under Resend's real limit).
   let emailsToday = await readEmailCount(deps.kv, date);
   let sent = 0;
+  let unreached = 0;
   const unreadable: { userId: string; resvId: string }[] = [];
   const users = orderUsers(await listUsers(deps.kv), deps.allowedEmails ?? NO_ALLOWED_EMAILS);
   for (const user of users) {
@@ -303,8 +311,12 @@ export async function sweepDeadlineNotifications(deps: NotifyDeps): Promise<numb
       const { due, unreadable: skipped } = await collectDue(deps, user);
       for (const resvId of skipped) unreadable.push({ userId: user.id, resvId });
       if (due.length === 0) continue;
+      if (outOfReach(deps, user)) {
+        unreached++;
+        continue;
+      }
 
-      // Own LINE linked → push there; everyone else → email/console. Same
+      // Own LINE linked → push there; everyone else → email. Same
       // markers on both routes: the channel never changes idempotency.
       const line = deps.line;
       const lineUserId = user.lineUserId;
@@ -324,7 +336,7 @@ export async function sweepDeadlineNotifications(deps: NotifyDeps): Promise<numb
       const body = buildBody(due, deps.baseUrl);
       try {
         if (line !== undefined && lineUserId !== null) await line.push(lineUserId, body);
-        else await deps.send(user.email, subjectFor(due.length), body);
+        else await deps.send!(user.email, subjectFor(due.length), body);
       } catch (err) {
         // Leave every marker unset so the next sweep retries the whole bundle.
         log.warn("deadline notification send failed; will retry", {
@@ -354,6 +366,11 @@ export async function sweepDeadlineNotifications(deps: NotifyDeps): Promise<numb
       });
     }
   }
+  if (unreached > 0) {
+    log.warn("deadline notices are waiting: no LINE link, and no mail set up", {
+      users: unreached,
+    });
+  }
   if (unreadable.length > 0) {
     // Ids only — the stored value is the user's own text.
     log.warn("reservations with an unreadable start were skipped", {
@@ -373,10 +390,12 @@ function shortDay(value: string): string | null {
 }
 
 const NOTICE = "web_notice";
+/** One nobody could be told of goes stale: linking LINE months later must not deliver the lot. */
+const NOTICE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
 /** Queues one line to tell `userId` at the next sweep (a member's cancellation, owner 2026-12-10). */
 export async function queueNotice(kv: Deno.Kv, userId: string, noticeId: string, text: string) {
-  await kv.set([NOTICE, userId, noticeId], text);
+  await kv.set([NOTICE, userId, noticeId], text, { expireIn: NOTICE_TTL_MS });
 }
 
 /** Sends queued notices, one message per user like proposals; deleted only after the send, so a failure retries. */
@@ -393,7 +412,7 @@ export async function sweepNotices(deps: NotifyDeps): Promise<number> {
       for await (const e of deps.kv.list<string>({ prefix: [NOTICE, user.id] })) {
         pending.push({ key: e.key, text: e.value });
       }
-      if (pending.length === 0) continue;
+      if (pending.length === 0 || outOfReach(deps, user)) continue;
       const line = deps.line;
       const lineUserId = user.lineUserId;
       const viaLine = line !== undefined && lineUserId !== null;
@@ -407,7 +426,7 @@ export async function sweepNotices(deps: NotifyDeps): Promise<number> {
       const body = [title, ...pending.map((p) => `・${p.text}`), "", deps.baseUrl].join("\n");
       try {
         if (line !== undefined && lineUserId !== null) await line.push(lineUserId, body);
-        else await deps.send(user.email, title, body);
+        else await deps.send!(user.email, title, body);
       } catch (err) {
         log.warn("notice send failed; will retry", { userId: user.id, err: String(err) });
         continue;
@@ -452,7 +471,7 @@ export async function sweepSuggestionNotifications(deps: NotifyDeps): Promise<nu
         r.suggestion !== null && r.suggestion.notifiedAt === null &&
         (r.status === "candidate" || r.status === "confirmed")
       );
-      if (pending.length === 0) continue;
+      if (pending.length === 0 || outOfReach(deps, user)) continue;
       const line = deps.line;
       const lineUserId = user.lineUserId;
       const viaLine = line !== undefined && lineUserId !== null;
@@ -481,7 +500,7 @@ export async function sweepSuggestionNotifications(deps: NotifyDeps): Promise<nu
       ].join("\n");
       try {
         if (line !== undefined && lineUserId !== null) await line.push(lineUserId, body);
-        else await deps.send(user.email, "plancel: 予約について家族から連絡があります", body);
+        else await deps.send!(user.email, "plancel: 予約について家族から連絡があります", body);
       } catch (err) {
         log.warn("proposal notification send failed; will retry", {
           userId: user.id,

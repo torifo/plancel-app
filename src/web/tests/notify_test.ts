@@ -731,6 +731,36 @@ Deno.test("notices: one bundled message per user, sent once, retried after a fai
   }
 });
 
+// A server without mail cannot tell someone who has no LINE. Marking it told would lose the notice for good.
+Deno.test("no mail set up: an unlinked user's notices wait, and go out once they link LINE", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const u = await getOrCreateUserByEmail(kv, "mom@x.jp", ids);
+    await putResv(kv, u.ledgerId, "R1", "free24", "candidate", NOW + 36 * H);
+    await setSuggestion(kv, u.ledgerId, "R1", {
+      action: "cancel",
+      byUserId: "ME",
+      byName: "@toriforiumu",
+      at: iso(NOW),
+      notifiedAt: null,
+      note: null,
+    });
+    await queueNotice(kv, u.id, "01", "母 さんが「宿」（2026/12/19）をキャンセルしました");
+    const pushed: { to: string; text: string }[] = [];
+    const deps = withLine({ ...makeDeps(kv, []), send: null }, pushed);
+    const sweepAll = async () => [
+      await sweepDeadlineNotifications(deps),
+      await sweepNotices(deps),
+      await sweepSuggestionNotifications(deps),
+    ];
+    assertEquals(await sweepAll(), [0, 0, 0]);
+    await linkLineUser(kv, u.id, "U-mom", ids);
+    assertEquals(await sweepAll(), [1, 1, 1]);
+    assertEquals(pushed.map((p) => p.to), ["U-mom", "U-mom", "U-mom"]);
+    assertEquals(await sweepAll(), [0, 0, 0]);
+  });
+});
+
 // LINE's free 200 a month carry everybody's deadlines, so nothing else may use them up.
 Deno.test("notices and proposals: LINE carries three a day per person, the rest wait for tomorrow", async () => {
   const kv = await Deno.openKv(":memory:");
