@@ -17,7 +17,7 @@ notified **right before each fee boundary** with the concrete amount at stake. p
 ```sh
 deno task seed        # load demo data
 deno task scenario    # one-command E2E: confirm → advance 3 days → list notifications
-deno task test        # 803 tests — completes with zero external connections
+deno task test        # completes with zero external connections
 deno task verify      # fmt + check + lint + test + replay in one go
 ```
 
@@ -32,10 +32,10 @@ Existing tools manage confirmed bookings. plancel covers the window **while cand
   up to 8 stages). `src/web/policy.ts` is the single source for the model and the deadline/loss math
   that the ledger, the LINE summary, the calendar descriptions and the web UI all read. 24h before
   each boundary you get "free if you cancel now / ¥5,400 from tomorrow".
-- 🗓 **One-gesture policy entry** — the web form offers 不明 / いつでも無料 / 前日まで無料 /
-  期限つき (deadline in days): type the free-cancel deadline as a number of days (5, 10, 14 …) and
-  optionally add 「3日前まで30%」 rows. A table matching a preset is stored under the preset name, so
-  older records stay compatible.
+- 🗓 **One-gesture policy entry** — the web form offers 不明 / いつでも無料 / 前日まで無料 / 期限つき
+  (deadline in days): type the free-cancel deadline as a number of days (5, 10, 14 …) and optionally
+  add 「3日前まで30%」 rows. A table matching a preset is stored under the preset name, so older
+  records stay compatible.
 - 🤷 **Register with unknown policies** — minimal insert friction; a daily digest nudges you to fill
   them in later.
 - 🔍 **Every core-ledger state is explainable** — append-only event log with caused_by chains and no
@@ -51,8 +51,8 @@ core is deterministically testable offline.
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `src/core/`   | Zod schemas (single source), Clock abstraction, Store abstraction (Deno KV / InMemory), pure-function state transitions, event-log folding |
 | `src/notify/` | Pure fire-decision + idempotent Outbox + Notifier (Console / LINE / Email=Resend)                                                          |
-| `src/mcp/`    | Entry point for Claude (stdio, 11 tools + flag-gated debug tools). No parsing intelligence                                                 |
-| `src/parse/`  | Groq-primary parser chain with targeted Gemini review (Gemini-only vision), PII masking, replay regression harness                      |
+| `src/mcp/`    | Entry point for Claude (stdio, booking and sharing tools + flag-gated debug tools). No parsing intelligence                                |
+| `src/parse/`  | Groq-primary parser chain with targeted Gemini review (Gemini-only vision), PII masking, replay regression harness                         |
 | `src/line/`   | LINE Bot webhook (signature check, per-user LINE link resolving the sender, one-tap Quick Reply review) + LINE notifier                    |
 | `src/cron/`   | Thin 15-minute boundary check (Deno Deploy `Deno.cron` / VPS systemd timer)                                                                |
 | `src/web/`    | Web ledger, authentication, sharing, iCal / Google Calendar sync, Web API, and PWA asset serving                                           |
@@ -70,12 +70,13 @@ Specs: [`specs/`](./specs/) ・ Design decisions (ADR): [`docs/SDD.md`](./docs/S
   interface)
 - **Entry point**: Claude MCP (`@modelcontextprotocol/sdk`) + LINE Bot webhook (live in production
   since 2026-07-26; signature path device-verified)
-- **Tests**: 803 via `deno test`, shared contract suite across both Store implementations,
-  one-command E2E, parse replay regression
+- **Tests**: `deno test`, shared contract suite across both Store implementations, one-command E2E,
+  parse replay regression
 
 ## Usage (Claude MCP)
 
-To drive the production ledger (the one the family sees) from Claude, approve the PC from your phone instead of handing out a token:
+To drive the production ledger (the one the family sees) from Claude, approve the PC from your phone
+instead of handing out a token:
 
 ```sh
 claude mcp add plancel -e PLANCEL_API_URL=https://plancel-app.torifo.deno.net -- \
@@ -84,7 +85,9 @@ claude mcp add plancel -e PLANCEL_API_URL=https://plancel-app.torifo.deno.net --
   --unstable-temporal --unstable-kv /path/to/plancel/src/mcp/main.ts
 ```
 
-The first request shows an 8-character code; open plancel on your phone → 連携 → "④ Claude（PC）・旅の軌跡を承認する", type the code and approve. The token lives only in `~/.config/plancel/credentials.json` (0600) — never in the chat or the MCP config.
+The first request shows an 8-character code; open plancel on your phone → 連携 → "④
+Claude（PC）・旅の軌跡を承認する", type the code and approve. The token lives only in
+`~/.config/plancel/credentials.json` (0600) — never in the chat or the MCP config.
 
 For the local core ledger only, leave the URL off:
 
@@ -106,9 +109,29 @@ installation, manual update checks, and one-tap application of a waiting version
 web-ledger deadline notifications plus web-ledger "check" (`確認`/`予定`/`一覧`), narrow "update"
 (Quick Reply confirm / report-cancelled), and "add" (register parsed text/image input as a
 candidate) — **all scoped to the sender's own ledger**; an unlinked chat only gets linking guidance.
-Web-ledger actions use the same functions as the Web API, including atomic
-plan confirmation, sibling auto-`to_cancel`, invalid reconfirmation rejection, and calendar sync.
-The event-sourced core ledger remains available to standalone/local LINE and MCP modes.
+Web-ledger actions use the same functions as the Web API, including atomic plan confirmation,
+sibling auto-`to_cancel`, invalid reconfirmation rejection, and calendar sync. The event-sourced
+core ledger remains available to standalone/local LINE and MCP modes.
+
+Bookings can be **shared one at a time or as a whole trip**. Sharing a trip puts every participant's
+bookings for that trip in everyone's ledger, and bookings added later are shared automatically.
+There are two roles, viewer (the default) and editor.
+
+| Action                                                                    | viewer | editor | owner |
+| ------------------------------------------------------------------------- | ------ | ------ | ----- |
+| See the booking                                                           | yes    | yes    | yes   |
+| Fix the cancellation policy                                               | yes    | yes    | yes   |
+| Record a cancellation already made with the place                         | yes    | yes    | yes   |
+| Remove a candidate nobody has booked yet                                  | yes    | yes    | yes   |
+| Propose confirming or cancelling to the owner                             | yes    | yes    | —     |
+| Edit the date, amount, place and other details                            | —      | yes    | yes   |
+| Confirm, restore, delete a booked or decided one, invite, or change roles | —      | —      | yes   |
+
+For a shared trip, only the person who shared it can invite people or change roles. Anyone invited
+can leave on their own.
+
+A finished trip can be handed over to 旅の軌跡 (a travel journal app) with its name and dates filled
+in.
 
 Production verification currently covers the deployed LINE environment, unsigned-webhook 401
 response, and successful LINE Console webhook verification. End-to-end device checks for LINE
