@@ -60,7 +60,8 @@ plancel と opulse（現 opulse-monitor）は **1 つの org に軽量2アプリ
 - **予約の共有（招待）と権限**（オーナー
   2026-07-28「招待する時に編集を許可すれば細かい修正を参加者もできるように」）: 予約は**オーナーの
   台帳に置いたまま参照で共有**する（相手の台帳にコピーは作らない）。KV は
-  `["resv_members", <ownerUserId>, <resvId>, <memberUserId>] → { addedAt, role }` と 逆引き
+  `["resv_members", <ownerUserId>, <resvId>, <memberUserId>] → { addedAt, role, trip }`（`trip` は旅行の
+  共有が作った行の印、手で招待した行は null）と 逆引き
   `["shared_in", <memberUserId>, <ownerUserId>, <resvId>] →`（同じ値）の2本を常に同一 atomic
   で更新する。`role` は **`viewer`（既定・閲覧のみ）** と **`editor`（内容の編集も可）** の2種類で、
   role キーを持たない旧行は viewer として読む（既存の共有は読み取り専用のまま）。
@@ -111,6 +112,9 @@ Google ログインは誰でも通せる設計なので、**アプリ側でア�
   ログイン可、上限で拒否されるのは**新規アカウント作成だけ**。`0` で無制限。
 - **保証リスト**（`PLANCEL_ALLOWED_EMAILS`、カンマ区切り）: 開放枠が埋まっていても必ず作成できる
   アドレス。身近な知り合い（~20 想定）を確実に入れるための保険で、開放枠と**並行**に効く。
+- **メール未確認の登録は開放枠の半分まで**: パスワードでの登録は他人のアドレスでもできるので、
+  `emailVerified: false` のアカウントが `PLANCEL_MAX_USERS` の半分に達したら、それ以上は断る（403 `capacity`）。
+  Google・メールのリンクからの新規は、残りの枠に入れる。
 - **設計総数 70** = 開放50 + 保証~20。無料枠の実測は ~100 ユーザーまで耐える見込みで、50 は
   リクエストクォータの半分を余裕として残す意図（org を opulse と共有するため）。
 - **超過時の挙動**:
@@ -129,7 +133,7 @@ TOKEN/SECRET/KEY を含む名前は Deploy が自動で secret 扱いにする�
 | ------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | 実質必須     | Google OAuth（ログイン + カレンダー連携）。両方揃わないと `/auth/google` は 503                                                             |
 | `PLANCEL_KEK`                               | 強く推奨     | Google refresh token を封緘する base64 32byte 鍵。**未設定だと平文保存**（`plain:` プレフィクス、起動ログで警告）                           |
-| `PLANCEL_BASE_URL`                          | 任意         | OAuth リダイレクト・マジックリンクの origin を固定。省略時はリクエストの origin                                                             |
+| `PLANCEL_BASE_URL`                          | 本番は必須   | OAuth リダイレクト・マジックリンクの origin と、Cookie の `Secure`。本番（`DENO_TIMELINE=production`）は**無いと起動しない**（Host ヘッダからリンクを組み立てないため）。コンテキストは Production だけに入れる（ほかの公開先とローカルは、省略してリクエストの origin を使う） |
 | `PLANCEL_MAX_USERS`                         | 任意         | 開放サインアップ上限（既定 50、`0` で無制限）                                                                                               |
 | `PLANCEL_ALLOWED_EMAILS`                    | 任意         | 定員を無視して作成できる保証アドレス（カンマ区切り）                                                                                        |
 | `PLANCEL_ADMIN_EMAILS`                      | 任意         | 管理者アドレス。`/auth/me` に userCount と 100人警告が付く。予約語 uid を取れるのもこのアカウントのみ                                       |
@@ -251,26 +255,41 @@ Production タイムラインは `production` を追う。赤なら何も出な�
 ログイン後 `POST /auth/adopt` で自分の ledgerId
 として一度だけ引き継げる（自分の台帳が空のときのみ）。
 
-- **Google OAuth**: `/auth/google` → state + PKCE 保存 → 同意画面（scope
+- **Google OAuth**: `/auth/google` → state + PKCE 保存、同じ state を Cookie（`plancel_oauth`、10分）にも
+  入れ、戻ったときに一致したブラウザーだけを通す → 同意画面（scope
   `openid email https://www.googleapis.com/auth/calendar.app.created`、
   `access_type=offline&prompt=consent`）→ `/auth/callback` で code 交換 → sub/email でユーザー 解決
   → refresh token 封緘保存 → セッション Cookie（httpOnly、90日）。
 - **メール + パスワード**: `POST /auth/register`（email + パスワード、PBKDF2 ハッシュ）。この経路で
   作ったアカウントは**メール未検証**（`emailVerified: false`）。`POST /auth/login` は **email または
-  uid** とパスワードで認証（失敗は 15分で10回まで）。
+  uid** とパスワードで認証（接続元とアドレスの組ごとに 15分で10回まで。アドレスだけで数えると、他人の
+  まちがいで本人が入れなくなる）。
+- **回数の上限**（`src/web/auth/routes.ts` の `attemptAllowed`）: 登録と端末コードの発行は、接続元ごとに
+  15分10回・全体で 15分50回。確認メールは、接続元ごとに 15分10回・アドレスごとに 1時間3通・全体で 1日30通
+  （Resend の日100通を期限のお知らせと分け合うため）。接続元は `Deno.serve` の `info.remoteAddr` で、IPv6 は
+  /64 をひとまとめに数える。`X-Forwarded-For` は送る側が書けるので使わない。手前にプロキシを置くときは、
+  プロキシが `X-Deno-Client-Address: <住所>:<ポート>`（IPv6 の住所は `[ ]` で囲む）を上書きで付け、
+  `DENO_TRUST_PROXY_HEADERS=1` で起動すると `remoteAddr` に本当の接続元が入る。
 - **マジックリンク（休眠）**: `POST /auth/email` は 15分トークンを Resend で送る設計だが、Resend
   未設定のため現状は休眠（503）。コードは残置。
 - **未検証アカウントは Google と自動合流しない**: 同一アドレスの未検証パスワードアカウントがある
   状態で Google ログインすると、乗っ取り防止のため自動マージせず `auth_error=email_taken` を返す。
   合流は GUI から明示的に Google
-  を「連携」した場合のみ（`?link=1`）で、リンク成功時に検証済みへ昇格。
+  を「連携」した場合のみ（`?link=1`）。始めた人が戻った時点でもログインしていることを確かめ、Google の
+  アドレスがアカウントのアドレスと同じときだけ検証済みへ昇格。
+- **未検証アカウントにメールのリンクから入ったとき**: アドレスの持ち主が来たとみなして検証済みにし、
+  それまでに入れた入り方（パスワード・セッション・API トークン・追加メール・Google・LINE・iCal の URL・
+  転送先アドレス）を全部外す（`claimAccount`）。先に登録したのが他人でも、そのまま使われないため。予約と
+  共有の相手は残るので、画面で共有相手の確認を促す。
 - **マイページ**:
   - **表示名**（`displayName`、重複可）
   - **uid**（`POST /auth/profile`）: 任意・**英小文字のみ**・一般は **6〜20文字**。予約語 （`admin`
     / `torifo` / `plancel` ほか、`src/web/users.ts` の `RESERVED_UIDS` が正）は
     **管理者アカウントのみ**取得可（予約語に限り6文字未満も可）。開発者は自分のマイページから
     `admin` / `torifo` を取る想定。
-  - **追加ログインメール**（`altEmail`、例 iCloud）
+  - **追加ログインメール**（`altEmail`、例 iCloud）: 保存するとそのアドレスへ確認メールを送り、同じ
+    アカウントでログイン中のブラウザーがリンクを開いてから、ログインに使えるようになる。メールの送信が
+    未設定の環境では追加できない（503）
   - **パスワード設定/変更**（`POST /auth/password`）: Google
     アカウントにパスワードログインを足せる。
   - **パーソナル API トークン**（§6 MCP 用、**デバイスごと・最大5本**、2026-10-13）: `POST /auth/token`
@@ -391,8 +410,9 @@ Claude Desktop の設定例（`claude_desktop_config.json`、デバイス承認�
    も返らない。無料プランは org あたり KV インスタンス1つのため `plancel-app` と `opulse-monitor`
    が同一インスタンスに相乗りするが、インスタンス内で app 毎に隔離 DB が切られ
    データは分離される（ストレージ/読み書きクォータは 2 アプリ合算）。
-5. **環境変数を設定**: §3 の表のとおり。少なくとも `GROQ_API_KEY` / `GEMINI_API_KEY` /
-   `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `PLANCEL_KEK`、必要に応じ容量・管理者・LINE 系。
+5. **環境変数を設定**: §3 の表のとおり。少なくとも `PLANCEL_BASE_URL`（無いと本番は起動しない） /
+   `GROQ_API_KEY` / `GEMINI_API_KEY` / `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `PLANCEL_KEK`、
+   必要に応じ容量・管理者・LINE 系。
 6. **デプロイ**: `main` に push（または「Deploy」実行）。`GET .../healthz` が
    `ok <ビルドID>` を返し、**ビルドIDが push 前と変わっている**ことを確認。PWAを更新した場合、`sw.js` の `CACHE_VERSION` も上げる。利用者はマイページの
    「更新を確認」から新しいService Workerを取得し、「今すぐ更新」で待機版を適用できる。

@@ -13,12 +13,12 @@
  *   GET  /auth/google            start OAuth (302 to Google)
  *   GET  /auth/callback          OAuth return → session cookie → /
  *   POST /auth/email {email}     send magic link (rate limited)
- *   GET  /auth/verify?token=     magic link landing → session cookie → /
+ *   GET  /auth/verify?token=     magic link landing → session cookie → /, or a second address proven
  *   GET  /auth/me                session info (401 when logged out)
  *   POST /auth/register {email,password}  create an account with a password
  *   POST /auth/login {email,password}     password login → session cookie
  *   POST /auth/password {current?,next}   set or change the password
- *   POST /auth/profile {displayName?,uid?,altEmail?}  プロフィール edit
+ *   POST /auth/profile {displayName?,uid?,altEmail?}  プロフィール edit (altEmail mails a link first)
  *   POST /auth/token             issue a named MCP API token (returns it once; others untouched)
  *   GET /auth/tokens             list this user's API tokens (names, dates — never the secret)
  *   POST /auth/device/code       (no auth) a PC asks for a pairing code      — RFC 8628, ./device.ts
@@ -43,11 +43,13 @@ import {
   allowMagicSend,
   ApiTokenLimitError,
   type AuthIds,
+  claimAccount,
   clearAltEmail,
   consumeMagicLink,
   countUsers,
   createMagicLink,
   createSession,
+  createUserByEmail,
   deleteAccount,
   deleteSession,
   ensureMailSecret,
@@ -68,6 +70,7 @@ import {
   mailAddressFor,
   MIN_PUBLIC_UID_LEN,
   normalizeEmail,
+  OAUTH_STATE_TTL_MS,
   openViewSession,
   RESERVED_UIDS,
   resolveDeviceToken,
@@ -98,7 +101,8 @@ import {
 import { deleteCalendar } from "../calendar/gcal.ts";
 import {
   getCookie,
-  isSecureRequest,
+  OAUTH_COOKIE,
+  oauthSetCookie,
   SESSION_COOKIE,
   sessionClearCookie,
   sessionSetCookie,
@@ -142,9 +146,9 @@ export interface AuthDeps {
   fetchFn: typeof fetch;
   /** null → Google login disabled (route answers 503). */
   google: GoogleOauthApp | null;
-  /** null → email login disabled (route answers 503). */
-  sendMagicLink: ((email: string, url: string) => Promise<void>) | null;
-  /** Overrides the redirect/link origin; defaults to the request origin. */
+  /** null → email login disabled (route answers 503). `alt`: the link proves a second login address. */
+  sendMagicLink: ((email: string, url: string, alt: boolean) => Promise<void>) | null;
+  /** The redirect/link origin (baseUrlFrom); defaults to the request origin. */
   baseUrl?: string;
   kek: string | undefined;
   devUserEmail?: string;
@@ -180,13 +184,19 @@ function mailAddressOf(secret: string | null, deps: AuthDeps): string | null {
 }
 
 /** True when signing in this identity would create a user past the cap. */
-async function atCapacity(deps: AuthDeps, email: string, sub?: string): Promise<boolean> {
+async function atCapacity(
+  deps: AuthDeps,
+  email: string,
+  opts: { sub?: string; unverified?: boolean } = {},
+): Promise<boolean> {
   if (deps.maxUsers === undefined || deps.maxUsers <= 0) return false;
   if (deps.allowedEmails?.has(normalizeEmail(email))) return false;
-  const existing = (sub !== undefined ? await findUserByGoogleSub(deps.kv, sub) : null) ??
+  const existing = (opts.sub !== undefined ? await findUserByGoogleSub(deps.kv, opts.sub) : null) ??
     await findUserByEmail(deps.kv, email);
   if (existing !== null) return false;
-  return (await countUsers(deps.kv)) >= deps.maxUsers;
+  if ((await countUsers(deps.kv)) >= deps.maxUsers) return true;
+  // Anyone can sign up with addresses that are not theirs, so those get half the slots at most.
+  return opts.unverified === true && (await countUsers(deps.kv, true)) >= deps.maxUsers / 2;
 }
 
 /**
@@ -220,9 +230,20 @@ export function isAuthPath(pathname: string): boolean {
   return pathname === "/auth" || pathname.startsWith("/auth/");
 }
 
+/** Where links point. Unset they follow the request's Host, which the caller writes, so production will not start without it. */
+export function baseUrlFrom(env: { get(key: string): string | undefined }): string | undefined {
+  const url = env.get("PLANCEL_BASE_URL");
+  if (url !== undefined && url !== "") return new URL(url).origin;
+  if (env.get("DENO_TIMELINE") !== "production") return undefined;
+  throw new Error("PLANCEL_BASE_URL is required in production");
+}
+
 function origin(req: Request, deps: AuthDeps): string {
   return deps.baseUrl ?? new URL(req.url).origin;
 }
+
+/** Whether cookies go out `Secure`: by the public origin, as a proxy may hand the request on over http. */
+const secure = (req: Request, deps: AuthDeps) => origin(req, deps).startsWith("https:");
 
 async function sessionResponse(
   deps: AuthDeps,
@@ -232,7 +253,7 @@ async function sessionResponse(
 ): Promise<Response> {
   const sid = await createSession(deps.kv, userId, deps.ids);
   return redirect(to, {
-    "set-cookie": sessionSetCookie(sid, SESSION_TTL_MS / 1000, isSecureRequest(req)),
+    "set-cookie": sessionSetCookie(sid, SESSION_TTL_MS / 1000, secure(req, deps)),
   });
 }
 
@@ -352,19 +373,74 @@ const profileSchema = z.object({
 const PW_RATE = "pwrate";
 const PW_RATE_LIMIT = 10;
 const PW_RATE_WINDOW_MS = 15 * 60 * 1000;
+/** What everyone together may do in the same window on the routes that need no account. */
+const ALL_RATE_LIMIT = 50;
+/** Login mails a day, everyone's: Resend's free 100 also carry the deadline reminders (../notify.ts). */
+const ALL_MAIL_DAILY = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Counting rate limiter shared by the routes that must not be hammered:
- * password logins (bucket = the address tried) and LINE link-code issuance
- * (bucket = the account id, so the two never starve each other).
+ * password logins (bucket = the caller and the address tried), LINE link-code
+ * issuance (bucket = the account id), and the routes that need no account
+ * (bucket = the caller, then everyone). Each bucket names its route, so none
+ * starves another.
  */
-async function attemptAllowed(kv: Deno.Kv, bucket: string): Promise<boolean> {
-  const key = [PW_RATE, normalizeEmail(bucket)];
-  const cur = (await kv.get<{ count: number }>(key)).value;
-  const count = cur?.count ?? 0;
-  if (count >= PW_RATE_LIMIT) return false;
-  await kv.set(key, { count: count + 1 }, { expireIn: PW_RATE_WINDOW_MS });
-  return true;
+async function attemptAllowed(
+  deps: AuthDeps,
+  bucket: string,
+  limit = PW_RATE_LIMIT,
+  windowMs = PW_RATE_WINDOW_MS,
+): Promise<boolean> {
+  // shortcut: fixed windows, so twice the limit can pass across a boundary; slide them if that matters.
+  const key = [PW_RATE, bucket, Math.floor(deps.ids.nowMs() / windowMs)];
+  // Checked write: calls sent all at once would otherwise read the same count and all pass.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const e = await deps.kv.get<{ count: number }>(key);
+    const count = e.value?.count ?? 0;
+    if (count >= limit) return false;
+    const done = await deps.kv.atomic().check(e)
+      .set(key, { count: count + 1 }, { expireIn: windowMs }).commit();
+    if (done.ok) return true;
+  }
+  return false;
+}
+
+/** What counts as one caller: an IPv4 address, or an IPv6 /64, as one line can use every address in it. */
+export function sourceOf(ip: string): string {
+  if (!ip.includes(":") || ip.includes(".")) return ip.slice(ip.lastIndexOf(":") + 1);
+  const [head = "", tail] = ip.split("::");
+  const groups = head.split(":").filter(Boolean);
+  if (tail !== undefined) {
+    const rest = tail.split(":").filter(Boolean);
+    while (groups.length + rest.length < 8) groups.push("0");
+    groups.push(...rest);
+  }
+  return groups.slice(0, 4).join(":");
+}
+
+/** Mails a one-use link that signs in, or with `altFor` proves that account's second address. Null when it went out, else the refusal. */
+async function mailLink(
+  req: Request,
+  deps: AuthDeps,
+  source: string,
+  email: string,
+  altFor: string | null = null,
+): Promise<Response | null> {
+  if (deps.sendMagicLink === null) return json({ error: "email login not configured" }, 503);
+  if (!await attemptAllowed(deps, `mail:${source}`)) return json({ error: "rate limited" }, 429);
+  if (altFor === null && await atCapacity(deps, email)) return json({ error: "capacity" }, 403);
+  if (
+    !await allowMagicSend(deps.kv, email) ||
+    !await attemptAllowed(deps, "mail:all", ALL_MAIL_DAILY, DAY_MS)
+  ) return json({ error: "rate limited" }, 429);
+  const token = await createMagicLink(deps.kv, email, deps.ids, altFor);
+  await deps.sendMagicLink(
+    email,
+    `${origin(req, deps)}/auth/verify?token=${token}`,
+    altFor !== null,
+  );
+  return null;
 }
 
 async function readJson(req: Request): Promise<unknown> {
@@ -375,9 +451,11 @@ async function readJson(req: Request): Promise<unknown> {
   }
 }
 
-export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Response> {
+/** `ip`: the caller's address (Deno.serve's `info.remoteAddr`), never a header they can write. */
+export async function handleAuthApi(req: Request, deps: AuthDeps, ip = ""): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
+  const source = sourceOf(ip);
 
   if (path === "/auth/google" && req.method === "GET") {
     if (deps.google === null) return json({ error: "google login not configured" }, 503);
@@ -389,11 +467,17 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
       if (user === null) return json({ error: "not logged in" }, 401);
       linkUserId = user.id;
     }
+    // Every start leaves a record, and nobody has signed in yet. No limit for everyone together:
+    // it would let one caller shut the rest out of Google.
+    if (!await attemptAllowed(deps, `google:${source}`, 60)) {
+      return redirect("/?auth_error=rate_limited");
+    }
     const state = deps.ids.randomToken();
     const { verifier, challenge } = await makePkce(deps.ids.randomToken);
     await saveOauthState(deps.kv, state, verifier, linkUserId);
     return redirect(
       googleAuthUrl(deps.google, `${origin(req, deps)}/auth/callback`, state, challenge),
+      { "set-cookie": oauthSetCookie(state, OAUTH_STATE_TTL_MS / 1000, secure(req, deps)) },
     );
   }
 
@@ -404,8 +488,12 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
     const code = url.searchParams.get("code");
     const state = url.searchParams.get("state");
     if (code === null || state === null) return redirect("/?auth_error=missing_code");
-    const st = await takeOauthState(deps.kv, state);
+    // In another browser than the one that started it, this would sign a person in as a stranger.
+    const st = getCookie(req, OAUTH_COOKIE) === state ? await takeOauthState(deps.kv, state) : null;
     if (st === null) return redirect("/?auth_error=state_expired");
+    if (st.linkUserId !== null && (await requestUser(req, deps))?.id !== st.linkUserId) {
+      return redirect("/?auth_error=state_expired");
+    }
     let tokens;
     try {
       tokens = await exchangeCode(
@@ -429,21 +517,23 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
       }
       user = await getUser(deps.kv, st.linkUserId);
       if (user === null) return redirect("/?auth_error=state_expired");
-      // Google proved an address; linking verifies the account.
-      await updateUser(deps.kv, user.id, (u) => ({ ...u, emailVerified: true }), deps.ids);
+      // Google proved an address; linking verifies the account when that address is the account's.
+      if (normalizeEmail(tokens.claims.email) === user.email) {
+        await updateUser(deps.kv, user.id, (u) => ({ ...u, emailVerified: true }), deps.ids);
+      }
     } else {
-      if (await atCapacity(deps, tokens.claims.email, tokens.claims.sub)) {
+      if (await atCapacity(deps, tokens.claims.email, { sub: tokens.claims.sub })) {
         return redirect("/?auth_error=capacity");
       }
       user = await findUserByGoogleSub(deps.kv, tokens.claims.sub);
       if (user === null) {
         const existed = await findUserByEmail(deps.kv, tokens.claims.email);
-        if (existed !== null && !existed.emailVerified) {
+        user = existed ?? await createUserByEmail(deps.kv, tokens.claims.email, deps.ids);
+        if (user === null || !user.emailVerified) {
           // Account-takeover guard: a password-signup account with this
           // address was never verified — require an explicit GUI link.
           return redirect("/?auth_error=email_taken");
         }
-        user = existed ?? await getOrCreateUserByEmail(deps.kv, tokens.claims.email, deps.ids);
         if (existed === null) await warnIfAboveDesign(deps);
       }
     }
@@ -461,29 +551,35 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
     if (deps.sendMagicLink === null) return json({ error: "email login not configured" }, 503);
     const parsed = emailReqSchema.safeParse(await readJson(req));
     if (!parsed.success) return json({ error: "invalid email" }, 400);
-    if (await atCapacity(deps, parsed.data.email)) return json({ error: "capacity" }, 403);
-    if (!await allowMagicSend(deps.kv, parsed.data.email)) {
-      return json({ error: "rate limited" }, 429);
-    }
-    const token = await createMagicLink(deps.kv, parsed.data.email, deps.ids);
-    await deps.sendMagicLink(
-      parsed.data.email,
-      `${origin(req, deps)}/auth/verify?token=${token}`,
-    );
-    return json({ ok: true });
+    return await mailLink(req, deps, source, parsed.data.email) ?? json({ ok: true });
   }
 
   if (path === "/auth/verify" && req.method === "GET") {
     const token = url.searchParams.get("token");
     if (token === null) return redirect("/?auth_error=missing_token");
-    const email = await consumeMagicLink(deps.kv, token, deps.ids.nowMs());
-    if (email === null) return redirect("/?auth_error=link_expired");
+    const viewer = await requestUser(req, deps);
+    const link = await consumeMagicLink(deps.kv, token, deps.ids.nowMs(), viewer?.id);
+    if (link === null) return redirect("/?auth_error=link_expired");
+    const { email, altFor } = link;
+    if (altFor !== null) {
+      // Otherwise a stranger could ask for someone's address and get it when they open the mail.
+      if (viewer?.id !== altFor) return redirect("/?auth_error=alt_email_browser");
+      const added = await setAltEmail(deps.kv, altFor, email, deps.ids);
+      return redirect(added ? "/?auth_error=alt_email_added" : "/?auth_error=email_taken");
+    }
     // Re-check at redeem time: the cap may have filled since the link was sent.
     if (await atCapacity(deps, email)) return redirect("/?auth_error=capacity");
     const existed = await findUserByEmail(deps.kv, email);
     const user = existed ?? await getOrCreateUserByEmail(deps.kv, email, deps.ids);
     if (existed === null) await warnIfAboveDesign(deps);
-    return await sessionResponse(deps, req, user.id, "/");
+    // A link to the second address proves that one, and nothing about the account's own.
+    if (user.emailVerified || email !== user.email) {
+      return await sessionResponse(deps, req, user.id, "/");
+    }
+    if (!await claimAccount(deps.kv, user.id, deps.ids)) {
+      return redirect("/?auth_error=link_expired");
+    }
+    return await sessionResponse(deps, req, user.id, "/?auth_error=account_claimed");
   }
 
   // ---- view-only browser session (owner 2026-11-12) ----
@@ -493,7 +589,7 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
     const token = req.headers.get("x-plancel-token")?.trim() ?? "";
     const owner = token === "" ? null : await resolveDeviceToken(deps.kv, token);
     if (owner === null) return json({ error: "not logged in" }, 401);
-    if (!(await attemptAllowed(deps.kv, `view:${owner.userId}`))) {
+    if (!(await attemptAllowed(deps, `view:${owner.userId}`))) {
       return json({ error: "rate limited" }, 429);
     }
     const code = await issueViewCode(deps.kv, owner.userId, owner.tokenId, deps.ids);
@@ -511,7 +607,7 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
     const sid = await openViewSession(deps.kv, url.searchParams.get("c") ?? "", deps.ids);
     if (sid === null) return redirect("/?auth_error=view_link");
     return redirect("/", {
-      "set-cookie": sessionSetCookie(sid, VIEW_SESSION_TTL_MS / 1000, isSecureRequest(req)),
+      "set-cookie": sessionSetCookie(sid, VIEW_SESSION_TTL_MS / 1000, secure(req, deps)),
     });
   }
 
@@ -581,15 +677,23 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
   if (path === "/auth/register" && req.method === "POST") {
     const parsed = credentialsSchema.safeParse(await readJson(req));
     if (!parsed.success) return json({ error: "invalid", issues: parsed.error.issues }, 400);
+    if (
+      !await attemptAllowed(deps, `signup:${source}`) ||
+      !await attemptAllowed(deps, "signup:all", ALL_RATE_LIMIT)
+    ) return json({ error: "rate limited" }, 429);
     const email = normalizeEmail(parsed.data.email);
     if (await findUserByEmail(deps.kv, email) !== null) {
       return json({ error: "email_taken" }, 409);
     }
-    if (await atCapacity(deps, email)) return json({ error: "capacity" }, 403);
-    const user = await getOrCreateUserByEmail(deps.kv, email, deps.ids, {
+    if (await atCapacity(deps, email, { unverified: true })) {
+      return json({ error: "capacity" }, 403);
+    }
+    const user = await createUserByEmail(deps.kv, email, deps.ids, {
       emailVerified: false,
       passwordHash: await hashPassword(parsed.data.password),
     });
+    // Taken while the password was being hashed: whoever holds it now, it is not this caller's.
+    if (user === null) return json({ error: "email_taken" }, 409);
     await warnIfAboveDesign(deps);
     return await sessionResponse(deps, req, user.id, "/");
   }
@@ -598,7 +702,8 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
     const parsed = loginSchema.safeParse(await readJson(req));
     if (!parsed.success) return json({ error: "invalid" }, 400);
     const identifier = parsed.data.email.trim().toLowerCase();
-    if (!await attemptAllowed(deps.kv, identifier)) {
+    // Per caller too: counted by the address alone, a stranger's wrong guesses lock the person out.
+    if (!await attemptAllowed(deps, `login:${source}:${identifier}`)) {
       return json({ error: "rate limited" }, 429);
     }
     const user = identifier.includes("@")
@@ -607,7 +712,9 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
     if (user === null || user.passwordHash === null) {
       return json({ error: "bad_credentials" }, 401);
     }
-    if (!await verifyPassword(parsed.data.password, user.passwordHash)) {
+    const right = await verifyPassword(parsed.data.password, user.passwordHash);
+    // Checking takes a while, and the password may have been dropped meanwhile (claimAccount).
+    if (!right || (await getUser(deps.kv, user.id))?.passwordHash !== user.passwordHash) {
       return json({ error: "bad_credentials" }, 401);
     }
     return await sessionResponse(deps, req, user.id, "/");
@@ -620,7 +727,14 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
     const parsed = passwordSchema.safeParse(await readJson(req));
     if (!parsed.success) return json({ error: "invalid", issues: parsed.error.issues }, 400);
     const passwordHash = await hashPassword(parsed.data.password);
-    await updateUser(deps.kv, user.id, (u) => ({ ...u, passwordHash }), deps.ids);
+    // Only over the password it was asked against: hashing takes a while (claimAccount again).
+    const done = await updateUser(
+      deps.kv,
+      user.id,
+      (u) => u.passwordHash === user.passwordHash ? { ...u, passwordHash } : u,
+      deps.ids,
+    );
+    if (done?.passwordHash !== passwordHash) return json({ error: "conflict" }, 409);
     return json({ ok: true });
   }
 
@@ -663,8 +777,11 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
     if (parsed.data.altEmail === null) {
       if (!await clearAltEmail(deps.kv, user.id, deps.ids)) return json({ error: "conflict" }, 409);
     } else if (parsed.data.altEmail !== undefined) {
-      if (!await setAltEmail(deps.kv, user.id, parsed.data.altEmail, deps.ids)) {
-        return json({ error: "email_taken" }, 409);
+      const holder = await findUserByEmail(deps.kv, parsed.data.altEmail);
+      if (holder !== null && holder.id !== user.id) return json({ error: "email_taken" }, 409);
+      if (holder === null) {
+        return await mailLink(req, deps, source, parsed.data.altEmail, user.id) ??
+          json({ ok: true, altEmailPending: true });
       }
     }
     return json({ ok: true });
@@ -690,6 +807,10 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
   }
   // ---- device pairing (issue #1): the PC side is anonymous, the phone side is session-only ----
   if (path === "/auth/device/code" && req.method === "POST") {
+    if (
+      !await attemptAllowed(deps, `device:${source}`) ||
+      !await attemptAllowed(deps, "device:all", ALL_RATE_LIMIT)
+    ) return json({ error: "rate limited" }, 429);
     const body = (await readJson(req) ?? {}) as { client_name?: unknown };
     const made = await createDeviceCode({ kv: deps.kv, ids: deps.ids }, body.client_name);
     if (!made.ok) {
@@ -722,7 +843,7 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
   if (path === "/auth/device/pending" && req.method === "GET") {
     const user = await requestUser(req, deps);
     if (user === null) return json({ error: "not logged in" }, 401);
-    if (!(await attemptAllowed(deps.kv, `pair:${user.id}`))) {
+    if (!(await attemptAllowed(deps, `pair:${user.id}`))) {
       return json({ error: "rate limited" }, 429);
     }
     const code = url.searchParams.get("code") ?? "";
@@ -738,7 +859,7 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
   if ((path === "/auth/device/approve" || path === "/auth/device/deny") && req.method === "POST") {
     const user = await requestUser(req, deps);
     if (user === null) return json({ error: "not logged in" }, 401);
-    if (!(await attemptAllowed(deps.kv, `pair:${user.id}`))) {
+    if (!(await attemptAllowed(deps, `pair:${user.id}`))) {
       return json({ error: "rate limited" }, 429);
     }
     const body = (await readJson(req) ?? {}) as { code?: unknown; name?: unknown };
@@ -777,7 +898,7 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
   if (path === "/auth/line/code" && req.method === "POST") {
     const user = await requestUser(req, deps);
     if (user === null) return json({ error: "not logged in" }, 401);
-    if (!await attemptAllowed(deps.kv, `linecode:${user.id}`)) {
+    if (!await attemptAllowed(deps, `linecode:${user.id}`)) {
       return json({ error: "rate limited" }, 429);
     }
     const code = await issueLineLinkCode(deps.kv, user.id, deps.ids);
@@ -794,7 +915,7 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
   if (path === "/auth/logout" && req.method === "POST") {
     const sid = getCookie(req, SESSION_COOKIE);
     if (sid !== null) await deleteSession(deps.kv, sid);
-    return json({ ok: true }, 200, { "set-cookie": sessionClearCookie(isSecureRequest(req)) });
+    return json({ ok: true }, 200, { "set-cookie": sessionClearCookie(secure(req, deps)) });
   }
 
   // 退会 (account deletion): irreversible. `confirm` must equal the account's
@@ -810,7 +931,7 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
     }
     await deleteGoogleCalendar(deps, user);
     await deleteAccount(deps.kv, user.id, deps.ids);
-    return json({ ok: true }, 200, { "set-cookie": sessionClearCookie(isSecureRequest(req)) });
+    return json({ ok: true }, 200, { "set-cookie": sessionClearCookie(secure(req, deps)) });
   }
 
   if (path === "/auth/adopt" && req.method === "POST") {
@@ -850,7 +971,7 @@ export async function handleAuthApi(req: Request, deps: AuthDeps): Promise<Respo
   if (path === "/auth/google/unlink" && req.method === "POST") {
     const user = await requestUser(req, deps);
     if (user === null) return json({ error: "not logged in" }, 401);
-    await updateUser(deps.kv, user.id, (u) => ({ ...u, google: null }), deps.ids);
+    await linkGoogle(deps.kv, user.id, null, deps.ids);
     return json({ ok: true });
   }
 

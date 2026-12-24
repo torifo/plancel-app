@@ -79,7 +79,7 @@ Deno.test("magic links are single-use and expire", async () => {
   await withKv(async (kv) => {
     const ids = makeAuthIds(0);
     const tok = await createMagicLink(kv, "A@b.jp", ids);
-    assertEquals(await consumeMagicLink(kv, tok, 60_000), "a@b.jp");
+    assertEquals(await consumeMagicLink(kv, tok, 60_000), { email: "a@b.jp", altFor: null });
     assertEquals(await consumeMagicLink(kv, tok, 60_000), null); // spent
     const tok2 = await createMagicLink(kv, "a@b.jp", ids);
     assertEquals(await consumeMagicLink(kv, tok2, 16 * 60_000), null); // expired

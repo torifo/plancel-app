@@ -29,7 +29,8 @@
  *   RESEND_API_KEY / PLANCEL_EMAIL_FROM / PLANCEL_EMAIL_TO (email fallback)
  *   GROQ_API_KEY / GEMINI_API_KEY (parsers) · PORT (default 8000)
  *   GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (Google login + calendar push)
- *   PLANCEL_KEK (base64 32B, seals refresh tokens) · PLANCEL_BASE_URL
+ *   PLANCEL_KEK (base64 32B, seals refresh tokens) · PLANCEL_BASE_URL (production
+ *     does not start without it; elsewhere links follow the request)
  *   PLANCEL_DEV_USER (local auto-login) · PLANCEL_ADMIN_TOKEN (smoke tests)
  *   PLANCEL_MAX_USERS (open-signup cap, default 50; 0 = unlimited)
  *   PLANCEL_ALLOWED_EMAILS (comma-separated; always allowed past the cap, and
@@ -61,8 +62,10 @@ import { handleUserLookup, handleWebApi, isApiPath, isUsersLookupPath } from "..
 import { handleParseApi, type ParseApiDeps } from "../web/parse-api.ts";
 import {
   type AuthDeps,
+  baseUrlFrom,
   handleAuthApi,
   isAuthPath,
+  requestUser,
   resolveIdentity,
   viewOnlyGate,
 } from "../web/auth/routes.ts";
@@ -107,6 +110,7 @@ const CRON_SCHEDULE = "*/15 * * * *";
 if (import.meta.main) {
   const log = logger("deploy.main");
   const env = denoEnvReader();
+  const baseUrl = baseUrlFrom(env);
 
   const store = await KvStore.open();
   const clock = new SystemClock();
@@ -203,7 +207,7 @@ if (import.meta.main) {
   const resendKey = env.get("RESEND_API_KEY");
   const emailFrom = env.get("PLANCEL_EMAIL_FROM");
   const sendMagicLink = resendKey !== undefined && emailFrom !== undefined
-    ? async (email: string, url: string) => {
+    ? async (email: string, url: string, alt: boolean) => {
       if (await isReleaseCanary()) {
         log.info("release canary: login mail not sent");
         return;
@@ -217,9 +221,14 @@ if (import.meta.main) {
         body: JSON.stringify({
           from: emailFrom,
           to: [email],
-          subject: "[plancel] ログインリンク",
-          text: `plancel へのログインリンクです（15分間有効・1回のみ）:\n\n${url}\n\n` +
-            "心当たりがない場合はこのメールを無視してください。",
+          subject: alt
+            ? "[plancel] 別のログイン用メールアドレスの確認"
+            : "[plancel] ログインリンク",
+          text: (alt
+            ? "このメールアドレスでも plancel にログインできるようにする確認です（15分間有効・1回のみ）。" +
+              "plancel にログインしているブラウザーで開いてください:"
+            : "plancel へのログインリンクです（15分間有効・1回のみ）:") +
+            `\n\n${url}\n\n心当たりがない場合はこのメールを無視してください。`,
         }),
       });
       if (!res.ok) throw new Error(`magic link send failed: http ${res.status}`);
@@ -243,9 +252,7 @@ if (import.meta.main) {
     google: googleApp,
     sendMagicLink,
     kek,
-    ...(env.get("PLANCEL_BASE_URL") !== undefined
-      ? { baseUrl: env.get("PLANCEL_BASE_URL") as string }
-      : {}),
+    ...(baseUrl !== undefined ? { baseUrl } : {}),
     ...(env.get("PLANCEL_DEV_USER") !== undefined
       ? { devUserEmail: env.get("PLANCEL_DEV_USER") as string }
       : {}),
@@ -306,7 +313,7 @@ if (import.meta.main) {
       notifyLog.info("deadline notification (console fallback)", { email, subject, text });
       return Promise.resolve();
     };
-  const webNotifyBaseUrl = env.get("PLANCEL_BASE_URL") ?? "https://plancel-app.torifo.deno.net";
+  const webNotifyBaseUrl = baseUrl ?? "https://plancel-app.torifo.deno.net";
   // LINE v2 #1: each user reads their own deadline reminders in LINE, not mail.
   // Needs only the channel token — the push target is the ledger owner's own
   // linked LINE account; users without a link keep the email/console route.
@@ -547,7 +554,7 @@ if (import.meta.main) {
     domain: env.get("PLANCEL_INBOUND_DOMAIN") ?? null,
   });
 
-  Deno.serve({ port: Number(env.get("PORT") ?? "8000") }, async (req) => {
+  Deno.serve({ port: Number(env.get("PORT") ?? "8000") }, async (req, info) => {
     const url = new URL(req.url);
     // A view-only session is checked once, here, before any route can see it.
     const refused = await viewOnlyGate(req, authDeps);
@@ -560,7 +567,7 @@ if (import.meta.main) {
       if (asset !== null) return asset;
     }
     if (isAuthPath(url.pathname)) {
-      return await handleAuthApi(req, authDeps);
+      return await handleAuthApi(req, authDeps, info.remoteAddr.hostname);
     }
     if (isCalendarFeedPath(url.pathname)) {
       return await handleCalendarFeed(store.kv, req);
@@ -590,9 +597,8 @@ if (import.meta.main) {
       return await handleAdminDateAudit(req, { kv: store.kv, adminEmails }, who);
     }
     if (isUsersLookupPath(url.pathname)) {
-      // Exact-match lookup for the invite box — login required (never leaks email).
-      const who = await resolveIdentity(req, authDeps);
-      return await handleUserLookup(store.kv, req, who.user);
+      // Exact-match lookup (never leaks email). Not for API tokens: a leaked one would tell who has an account.
+      return await handleUserLookup(store.kv, req, await requestUser(req, authDeps));
     }
     if (isApiPath(url.pathname)) {
       const who = await resolveIdentity(req, authDeps);

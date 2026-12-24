@@ -1,9 +1,25 @@
-import { assertEquals, assertNotEquals, assertStringIncludes } from "jsr:@std/assert@^1.0.19";
-import { type AuthDeps, handleAuthApi, isAuthPath, resolveIdentity } from "../auth/routes.ts";
 import {
+  assertEquals,
+  assertNotEquals,
+  assertStringIncludes,
+  assertThrows,
+} from "jsr:@std/assert@^1.0.19";
+import {
+  type AuthDeps,
+  baseUrlFrom,
+  handleAuthApi,
+  isAuthPath,
+  requestUser,
+  resolveIdentity,
+  sourceOf,
+} from "../auth/routes.ts";
+import { handleUserLookup } from "../api.ts";
+import {
+  type AuthIds,
   consumeLineLinkCode,
   findUserByApiToken,
   findUserByEmail,
+  findUserByIcsSecret,
   findUserByLineUserId,
   findUserByMailSecret,
   findUserByUid,
@@ -19,12 +35,15 @@ function b64url(s: string): string {
   return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-/** Fake Google token endpoint issuing a fixed sub/email id_token. */
-function fakeGoogleFetch(opts: { refreshToken?: string | null } = {}): typeof fetch {
+/** Fake Google token endpoint issuing one person's sub/email id_token. */
+function fakeGoogleFetch(
+  opts: { refreshToken?: string | null; sub?: string; email?: string } = {},
+): typeof fetch {
   return ((input: URL | RequestInfo) => {
     const url = String(input instanceof Request ? input.url : input);
     if (url.startsWith("https://oauth2.googleapis.com/token")) {
-      const idToken = `h.${b64url(JSON.stringify({ sub: "g-sub-1", email: "g@example.com" }))}.s`;
+      const claims = { sub: opts.sub ?? "g-sub-1", email: opts.email ?? "g@example.com" };
+      const idToken = `h.${b64url(JSON.stringify(claims))}.s`;
       return Promise.resolve(
         new Response(JSON.stringify({
           access_token: "at-1",
@@ -59,7 +78,7 @@ async function withKv(fn: (kv: Deno.Kv) => Promise<void>) {
 }
 
 const req = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>
-  new Request(`https://app.test${path}`, {
+  new Request(new URL(path, "https://app.test"), {
     method,
     headers,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -69,6 +88,22 @@ function cookieOf(res: Response): string {
   const setCookie = res.headers.get("set-cookie") ?? "";
   return setCookie.split(";")[0] ?? "";
 }
+
+/** The whole trip to Google and back in one browser, which holds `cookie` when it starts. */
+async function viaGoogle(deps: AuthDeps, path = "/auth/google", cookie = ""): Promise<Response> {
+  const start = await handleAuthApi(req("GET", path, undefined, { cookie }), deps);
+  const state = new URL(start.headers.get("location") ?? "").searchParams.get("state") ?? "";
+  return await handleAuthApi(
+    req("GET", `/auth/callback?code=c&state=${state}`, undefined, {
+      cookie: `${cookie}; ${cookieOf(start)}`,
+    }),
+    deps,
+  );
+}
+
+const emailOf = async (deps: AuthDeps, res: Response) =>
+  (await (await handleAuthApi(req("GET", "/auth/me", undefined, { cookie: cookieOf(res) }), deps))
+    .json()).email;
 
 Deno.test("isAuthPath", () => {
   assertEquals(isAuthPath("/auth/google"), true);
@@ -87,7 +122,7 @@ Deno.test("google login: start redirects with PKCE, callback creates user + sess
     const state = loc.searchParams.get("state") ?? "";
 
     const cb = await handleAuthApi(
-      req("GET", `/auth/callback?code=abc&state=${state}`),
+      req("GET", `/auth/callback?code=abc&state=${state}`, undefined, { cookie: cookieOf(start) }),
       deps,
     );
     assertEquals(cb.status, 302);
@@ -107,9 +142,7 @@ Deno.test("google login: start redirects with PKCE, callback creates user + sess
 Deno.test("google callback without a refresh token marks the link reauth", async () => {
   await withKv(async (kv) => {
     const deps = makeDeps(kv, { fetchFn: fakeGoogleFetch({ refreshToken: null }) });
-    const start = await handleAuthApi(req("GET", "/auth/google"), deps);
-    const state = new URL(start.headers.get("location") ?? "").searchParams.get("state") ?? "";
-    const cb = await handleAuthApi(req("GET", `/auth/callback?code=c&state=${state}`), deps);
+    const cb = await viaGoogle(deps);
     const me = await handleAuthApi(
       req("GET", "/auth/me", undefined, { cookie: cookieOf(cb) }),
       deps,
@@ -194,9 +227,7 @@ Deno.test("signup cap: new accounts refused at maxUsers, existing users still lo
     assertEquals((await second.json()).error, "capacity");
 
     // Google login for a NEW identity: redirected to the capacity error
-    const start = await handleAuthApi(req("GET", "/auth/google"), deps);
-    const state = new URL(start.headers.get("location") ?? "").searchParams.get("state") ?? "";
-    const cb = await handleAuthApi(req("GET", `/auth/callback?code=c&state=${state}`), deps);
+    const cb = await viaGoogle(deps);
     assertStringIncludes(cb.headers.get("location") ?? "", "auth_error=capacity");
 
     // the EXISTING user still gets a fresh magic link + login
@@ -313,9 +344,7 @@ Deno.test("google login with an UNVERIFIED same-address account is refused (no a
       req("POST", "/auth/register", { email: "g@example.com", password: "hunter2secret" }),
       deps,
     );
-    const start = await handleAuthApi(req("GET", "/auth/google"), deps);
-    const state = new URL(start.headers.get("location") ?? "").searchParams.get("state") ?? "";
-    const cb = await handleAuthApi(req("GET", `/auth/callback?code=c&state=${state}`), deps);
+    const cb = await viaGoogle(deps);
     assertStringIncludes(cb.headers.get("location") ?? "", "auth_error=email_taken");
   });
 });
@@ -327,14 +356,7 @@ Deno.test("link mode attaches Google to the logged-in account and verifies it", 
       req("POST", "/auth/register", { email: "g@example.com", password: "hunter2secret" }),
       deps,
     );
-    const cookie = cookieOf(reg);
-    const start = await handleAuthApi(
-      req("GET", "/auth/google?link=1", undefined, { cookie }),
-      deps,
-    );
-    assertEquals(start.status, 302);
-    const state = new URL(start.headers.get("location") ?? "").searchParams.get("state") ?? "";
-    const cb = await handleAuthApi(req("GET", `/auth/callback?code=c&state=${state}`), deps);
+    const cb = await viaGoogle(deps, "/auth/google?link=1", cookieOf(reg));
     assertEquals(cb.headers.get("location"), "/");
     const me = await (await handleAuthApi(
       req("GET", "/auth/me", undefined, { cookie: cookieOf(cb) }),
@@ -347,7 +369,14 @@ Deno.test("link mode attaches Google to the logged-in account and verifies it", 
 
 Deno.test("profile: display name free-form, uid unique, alt email becomes a login id", async () => {
   await withKv(async (kv) => {
-    const deps = makeDeps(kv, { devUserEmail: "me@example.com" });
+    const sent: string[] = [];
+    const deps = makeDeps(kv, {
+      devUserEmail: "me@example.com",
+      sendMagicLink: (_email, url) => {
+        sent.push(url);
+        return Promise.resolve();
+      },
+    });
     const ok = await handleAuthApi(
       req("POST", "/auth/profile", { displayName: "あきと", uid: "akitosan" }),
       deps,
@@ -395,8 +424,9 @@ Deno.test("profile: display name free-form, uid unique, alt email becomes a logi
     );
     assertEquals(unknownUid.status, 401);
 
-    // alt email + password -> can log in with the icloud address
+    // alt email (once its mailbox is proven) + password -> can log in with the icloud address
     await handleAuthApi(req("POST", "/auth/profile", { altEmail: "Me@icloud.com" }), deps);
+    await handleAuthApi(req("GET", sent[0] ?? ""), deps);
     await handleAuthApi(req("POST", "/auth/password", { password: "hunter2secret" }), deps);
     const login = await handleAuthApi(
       req("POST", "/auth/login", { email: "me@icloud.com", password: "hunter2secret" }),
@@ -783,6 +813,29 @@ Deno.test("API tokens: the cap answers 403 token_limit; a header token cannot li
   });
 });
 
+Deno.test("user lookup: a signed-in browser may ask, an API token may not", async () => {
+  await withKv(async (kv) => {
+    const deps = makeDeps(kv);
+    const cookie = cookieOf(
+      await handleAuthApi(
+        req("POST", "/auth/register", { email: "me@example.com", password: "hunter2secret" }),
+        deps,
+      ),
+    );
+    const token = (await (await handleAuthApi(
+      req("POST", "/auth/token", undefined, { cookie }),
+      deps,
+    )).json()).token;
+    // As the entrypoint does it.
+    const lookup = async (headers: Record<string, string>) => {
+      const r = req("GET", "/api/users/lookup?q=me@example.com", undefined, headers);
+      return (await handleUserLookup(kv, r, await requestUser(r, deps))).status;
+    };
+    assertEquals(await lookup({ cookie }), 200);
+    assertEquals(await lookup({ "x-plancel-token": token }), 401);
+  });
+});
+
 Deno.test("API tokens: a legacy single token is folded into the list once and keeps working", async () => {
   await withKv(async (kv) => {
     const deps = makeDeps(kv);
@@ -874,4 +927,397 @@ Deno.test("profile: a taken uid saves neither the uid nor the display name", asy
     const me = await (await handleAuthApi(req("GET", "/auth/me"), other)).json();
     assertEquals(me.displayName !== "上書き", true);
   });
+});
+
+// ---- finishing a Google login, and what it may be attached to ----
+
+Deno.test("google callback: only the browser that started the login can finish it", async () => {
+  await withKv(async (kv) => {
+    const deps = makeDeps(kv);
+    const start = await handleAuthApi(req("GET", "/auth/google"), deps);
+    const state = new URL(start.headers.get("location") ?? "").searchParams.get("state") ?? "";
+    const setCookie = start.headers.get("set-cookie") ?? "";
+    for (const attr of ["HttpOnly", "Secure", "SameSite=Lax"]) {
+      assertStringIncludes(setCookie, attr);
+    }
+
+    const back = (cookie: string) =>
+      handleAuthApi(
+        req("GET", `/auth/callback?code=c&state=${state}`, undefined, { cookie }),
+        deps,
+      );
+    // A link carrying someone else's state, opened elsewhere: nobody is signed in by it.
+    for (const cookie of ["", "plancel_oauth=other"]) {
+      const res = await back(cookie);
+      assertStringIncludes(res.headers.get("location") ?? "", "auth_error=state_expired");
+      assertEquals(res.headers.get("set-cookie"), null);
+    }
+    assertEquals((await back(cookieOf(start))).headers.get("location"), "/");
+  });
+});
+
+Deno.test("google link: finished only while the person who started it is still signed in", async () => {
+  await withKv(async (kv) => {
+    const deps = makeDeps(kv);
+    const register = async (email: string) =>
+      cookieOf(
+        await handleAuthApi(
+          req("POST", "/auth/register", { email, password: "hunter2secret" }),
+          deps,
+        ),
+      );
+    const mine = await register("me@example.com");
+    const theirs = await register("other@example.com");
+    const start = await handleAuthApi(
+      req("GET", "/auth/google?link=1", undefined, { cookie: mine }),
+      deps,
+    );
+    const state = new URL(start.headers.get("location") ?? "").searchParams.get("state") ?? "";
+    const res = await handleAuthApi(
+      req("GET", `/auth/callback?code=c&state=${state}`, undefined, {
+        cookie: `${theirs}; ${cookieOf(start)}`,
+      }),
+      deps,
+    );
+    assertStringIncludes(res.headers.get("location") ?? "", "auth_error=state_expired");
+    assertEquals((await findUserByEmail(kv, "me@example.com"))?.google, null);
+    assertEquals((await findUserByEmail(kv, "other@example.com"))?.google, null);
+  });
+});
+
+Deno.test("google link: another address than the account's own does not prove the account's", async () => {
+  await withKv(async (kv) => {
+    const deps = makeDeps(kv); // Google says g@example.com
+    const reg = await handleAuthApi(
+      req("POST", "/auth/register", { email: "someone@example.com", password: "hunter2secret" }),
+      deps,
+    );
+    await viaGoogle(deps, "/auth/google?link=1", cookieOf(reg));
+    const user = await findUserByEmail(kv, "someone@example.com");
+    assertEquals([user?.google?.sub, user?.emailVerified], ["g-sub-1", false]);
+  });
+});
+
+Deno.test("google link: the Google account linked before no longer signs in, swapped or unlinked", async () => {
+  await withKv(async (kv) => {
+    const base = makeDeps(kv);
+    const as = (sub: string) => ({
+      ...base,
+      fetchFn: fakeGoogleFetch({ sub, email: `${sub}@gmail.example` }),
+    });
+    const reg = await handleAuthApi(
+      req("POST", "/auth/register", { email: "me@example.com", password: "hunter2secret" }),
+      base,
+    );
+    const cookie = cookieOf(reg);
+    await viaGoogle(as("old"), "/auth/google?link=1", cookie);
+    assertEquals(await emailOf(base, await viaGoogle(as("old"))), "me@example.com");
+
+    await viaGoogle(as("new"), "/auth/google?link=1", cookie);
+    assertEquals((await kv.get(["webuser_google", "old"])).value, null);
+    assertEquals(await emailOf(base, await viaGoogle(as("old"))), "old@gmail.example");
+    assertEquals(await emailOf(base, await viaGoogle(as("new"))), "me@example.com");
+
+    await handleAuthApi(req("POST", "/auth/google/unlink", undefined, { cookie }), base);
+    assertEquals((await kv.get(["webuser_google", "new"])).value, null);
+    assertEquals(await emailOf(base, await viaGoogle(as("new"))), "new@gmail.example");
+  });
+});
+
+// ---- an account made with a password, before anyone proved the address ----
+
+/** Deps that keep the links they mail, and the address each went to. */
+function mailingDeps(kv: Deno.Kv, over: Partial<AuthDeps> = {}) {
+  const sent: { to: string; url: string }[] = [];
+  const deps = makeDeps(kv, {
+    sendMagicLink: (to, url) => {
+      sent.push({ to, url });
+      return Promise.resolve();
+    },
+    ...over,
+  });
+  return { deps, sent };
+}
+
+Deno.test("mail link: the address's owner takes the account over without the ways in set up before", async () => {
+  await withKv(async (kv) => {
+    const { deps, sent } = mailingDeps(kv);
+    const register = { email: "victim@example.com", password: "hunter2secret" };
+    const cookie = cookieOf(await handleAuthApi(req("POST", "/auth/register", register), deps));
+    const token = (await (await handleAuthApi(
+      req("POST", "/auth/token", undefined, { cookie }),
+      deps,
+    )).json()).token;
+    await viaGoogle(deps, "/auth/google?link=1", cookie);
+    const before = (await findUserByEmail(kv, "victim@example.com"))!;
+    await linkLineUser(kv, before.id, "U-before", deps.ids);
+    await createReservation(kv, before.ledgerId, {
+      plan: null,
+      service: "宿",
+      startsAt: "2026-08-01T15:00:00+09:00",
+      endsAt: null,
+      amount: null,
+      location: null,
+      policy: "unknown",
+      confirmed: false,
+    }, deps.ids);
+
+    await handleAuthApi(req("POST", "/auth/email", { email: "victim@example.com" }), deps);
+    const opened = await handleAuthApi(req("GET", sent[0]!.url), deps);
+    assertStringIncludes(opened.headers.get("location") ?? "", "auth_error=account_claimed");
+    const me = await (await handleAuthApi(
+      req("GET", "/auth/me", undefined, { cookie: cookieOf(opened) }),
+      deps,
+    )).json();
+    assertEquals([me.email, me.emailVerified, me.hasPassword], ["victim@example.com", true, false]);
+    assertEquals([me.google, me.apiTokens, me.line.linked], [false, [], false]);
+
+    const old = await handleAuthApi(req("GET", "/auth/me", undefined, { cookie }), deps);
+    assertEquals(old.status, 401);
+    assertEquals((await handleAuthApi(req("POST", "/auth/login", register), deps)).status, 401);
+    assertEquals(await findUserByApiToken(kv, token), null);
+    assertEquals(await findUserByLineUserId(kv, "U-before"), null);
+    assertEquals(await findUserByIcsSecret(kv, before.icsSecret), null);
+    assertEquals(await findUserByMailSecret(kv, before.mailSecret!), null);
+    assertEquals(await emailOf(deps, await viaGoogle(deps)), "g@example.com"); // its own account
+    // What was entered stays.
+    const now = (await findUserByEmail(kv, "victim@example.com"))!;
+    assertEquals((await listReservations(kv, now.ledgerId)).map((r) => r.service), ["宿"]);
+  });
+});
+
+Deno.test("mail link: a login or a new password still being hashed when the owner arrives does not count", async () => {
+  await withKv(async (kv) => {
+    const { deps, sent } = mailingDeps(kv);
+    const register = { email: "victim@example.com", password: "hunter2secret" };
+    const cookie = cookieOf(await handleAuthApi(req("POST", "/auth/register", register), deps));
+    await handleAuthApi(req("POST", "/auth/email", { email: "victim@example.com" }), deps);
+    const [login] = await Promise.all([
+      handleAuthApi(req("POST", "/auth/login", register), deps),
+      handleAuthApi(req("POST", "/auth/password", { password: "another-one" }, { cookie }), deps),
+      handleAuthApi(req("GET", sent[0]!.url), deps),
+    ]);
+    assertEquals(login.status, 401);
+    assertEquals((await findUserByEmail(kv, "victim@example.com"))?.passwordHash, null);
+  });
+});
+
+Deno.test("mail link: an account whose address was already proven keeps its password and sessions", async () => {
+  await withKv(async (kv) => {
+    const { deps, sent } = mailingDeps(kv);
+    const mail = async () => {
+      await handleAuthApi(req("POST", "/auth/email", { email: "me@example.com" }), deps);
+      return await handleAuthApi(req("GET", sent.at(-1)!.url), deps);
+    };
+    const first = await mail();
+    const cookie = cookieOf(first);
+    assertEquals(first.headers.get("location"), "/");
+    await handleAuthApi(
+      req("POST", "/auth/password", { password: "hunter2secret" }, { cookie }),
+      deps,
+    );
+    assertEquals((await mail()).headers.get("location"), "/");
+    assertEquals(
+      (await handleAuthApi(req("GET", "/auth/me", undefined, { cookie }), deps)).status,
+      200,
+    );
+    const login = await handleAuthApi(
+      req("POST", "/auth/login", { email: "me@example.com", password: "hunter2secret" }),
+      deps,
+    );
+    assertEquals(login.status, 302);
+  });
+});
+
+Deno.test("second login address: not a way in until its mailbox is proven, in the account's own browser", async () => {
+  await withKv(async (kv) => {
+    const { deps, sent } = mailingDeps(kv);
+    const password = "hunter2secret";
+    const cookie = cookieOf(
+      await handleAuthApi(
+        req("POST", "/auth/register", { email: "me@example.com", password }),
+        deps,
+      ),
+    );
+    const login = async () =>
+      (await handleAuthApi(req("POST", "/auth/login", { email: "me@icloud.com", password }), deps))
+        .status;
+    const add = (altEmail: string) =>
+      handleAuthApi(req("POST", "/auth/profile", { altEmail }, { cookie }), deps);
+
+    const asked = await add("Me@icloud.com");
+    assertEquals([asked.status, (await asked.json()).altEmailPending], [200, true]);
+    assertEquals(sent.map((m) => m.to), ["Me@icloud.com"]);
+    assertEquals(await findUserByEmail(kv, "me@icloud.com"), null);
+    assertEquals(await login(), 401);
+
+    // Whoever reads that mailbox cannot be drawn into this account by opening the link.
+    const elsewhere = await handleAuthApi(req("GET", sent[0]!.url), deps);
+    assertStringIncludes(elsewhere.headers.get("location") ?? "", "auth_error=alt_email_browser");
+    assertEquals(elsewhere.headers.get("set-cookie"), null);
+    assertEquals(await login(), 401);
+
+    await handleAuthApi(req("GET", sent[0]!.url, undefined, { cookie }), deps);
+    assertEquals(await login(), 302);
+    const again = await handleAuthApi(req("GET", sent[0]!.url, undefined, { cookie }), deps);
+    assertStringIncludes(again.headers.get("location") ?? "", "auth_error=link_expired");
+
+    // Signing in through it proves that mailbox, not the account's own address.
+    await handleAuthApi(req("POST", "/auth/email", { email: "me@icloud.com" }), deps);
+    const viaAlt = await handleAuthApi(req("GET", sent.pop()!.url), deps);
+    assertEquals(viaAlt.headers.get("location"), "/");
+    assertEquals((await findUserByEmail(kv, "me@example.com"))?.emailVerified, false);
+    assertEquals(await login(), 302);
+
+    // Someone's address already: refused before any mail goes out.
+    await handleAuthApi(
+      req("POST", "/auth/register", { email: "her@example.com", password }),
+      deps,
+    );
+    assertEquals((await add("her@example.com")).status, 409);
+    assertEquals(sent.length, 1);
+    // No mail to prove it with, no second address.
+    const silent = await handleAuthApi(
+      req("POST", "/auth/profile", { altEmail: "x@example.com" }, { cookie }),
+      { ...deps, sendMagicLink: null },
+    );
+    assertEquals(silent.status, 503);
+  });
+});
+
+Deno.test("register: two at once for one address — one account, one session", async () => {
+  await withKv(async (kv) => {
+    const deps = makeDeps(kv);
+    const both = await Promise.all(
+      ["first-password", "second-password"].map((password) =>
+        handleAuthApi(req("POST", "/auth/register", { email: "same@example.com", password }), deps)
+      ),
+    );
+    assertEquals(both.map((r) => r.status).sort(), [302, 409]);
+    assertEquals(both.filter((r) => r.headers.has("set-cookie")).length, 1);
+  });
+});
+
+// ---- how often the routes may be called ----
+
+Deno.test("sourceOf: an IPv4 address, or an IPv6 line's /64", () => {
+  assertEquals(sourceOf("203.0.113.9"), "203.0.113.9");
+  assertEquals(sourceOf("::ffff:203.0.113.9"), "203.0.113.9");
+  assertEquals(sourceOf("2001:db8:1:2:aaaa:bbbb:cccc:dddd"), "2001:db8:1:2");
+  assertEquals(sourceOf("2001:db8::1"), "2001:db8:0:0");
+  assertEquals(sourceOf("2001:db8::2:1:1:1:1"), "2001:db8:0:2");
+});
+
+Deno.test("signup, login mail and pairing codes: limited per caller and for everyone together", async () => {
+  await withKv(async (kv) => {
+    let now = 1_700_000_000_000;
+    const ids: AuthIds = { ...makeAuthIds(), nowMs: () => now };
+    const { deps, sent } = mailingDeps(kv, { ids });
+    await getOrCreateUserByEmail(kv, "taken@example.com", ids);
+    let n = 0;
+    const routes: [string, () => Request, number][] = [
+      [
+        "signup",
+        () =>
+          req("POST", "/auth/register", { email: "taken@example.com", password: "hunter2secret" }),
+        50,
+      ],
+      ["pairing", () => req("POST", "/auth/device/code", { client_name: "PC" }), 50],
+      ["mail", () => req("POST", "/auth/email", { email: `a${++n}@example.com` }), 30],
+    ];
+    for (const [what, make, everyone] of routes) {
+      const status = async (ip: string) => (await handleAuthApi(make(), deps, ip)).status;
+      for (let i = 0; i < 10; i++) assertEquals(await status("2001:db8::1") === 429, false, what);
+      assertEquals(await status("2001:db8::ffff"), 429, `${what}: the same line, another address`);
+      for (let i = 10; i < everyone; i++) {
+        assertEquals(await status(`203.0.113.${i}`) === 429, false, what);
+      }
+      assertEquals(await status("198.51.100.1"), 429, `${what}: everyone together`);
+    }
+    assertEquals(sent.length, 30);
+
+    now += 15 * 60 * 1000;
+    assertEquals((await handleAuthApi(routes[0]![1](), deps, "2001:db8::1")).status, 409);
+    assertEquals((await handleAuthApi(routes[2]![1](), deps, "203.0.113.1")).status, 429); // a day
+    now += 24 * 60 * 60 * 1000;
+    assertEquals((await handleAuthApi(routes[2]![1](), deps, "203.0.113.1")).status, 200);
+  });
+});
+
+Deno.test("google start: one caller cannot leave records without end, and never blocks another", async () => {
+  await withKv(async (kv) => {
+    const deps = makeDeps(kv);
+    const start = async (ip: string) =>
+      (await handleAuthApi(req("GET", "/auth/google"), deps, ip)).headers.get("location") ?? "";
+    for (let i = 0; i < 80; i++) await start("203.0.113.1");
+    assertEquals(await start("203.0.113.1"), "/?auth_error=rate_limited");
+    assertEquals((await start("198.51.100.1")).startsWith("https://accounts.google.com/"), true);
+    let records = 0;
+    for await (const _ of kv.list({ prefix: ["oauth_state"] })) records++;
+    assertEquals(records, 61); // 60 of theirs, 1 of the other
+  });
+});
+
+Deno.test("signup cap: password signups nobody verified leave room for the verified ones", async () => {
+  await withKv(async (kv) => {
+    const { deps, sent } = mailingDeps(kv, { maxUsers: 4 });
+    const register = async (name: string) =>
+      (await handleAuthApi(
+        req("POST", "/auth/register", {
+          email: `${name}@example.com`,
+          password: "hunter2secret",
+        }),
+        deps,
+      )).status;
+    assertEquals([await register("a"), await register("b"), await register("c")], [302, 302, 403]);
+
+    assertEquals((await viaGoogle(deps)).headers.get("location"), "/");
+    await handleAuthApi(req("POST", "/auth/email", { email: "d@example.com" }), deps);
+    assertEquals(
+      (await handleAuthApi(req("GET", sent[0]!.url), deps)).headers.get("location"),
+      "/",
+    );
+    // Four in all: now it is full for everyone.
+    const full = await handleAuthApi(req("POST", "/auth/email", { email: "e@example.com" }), deps);
+    assertEquals(full.status, 403);
+  });
+});
+
+Deno.test("login: someone else's wrong guesses do not lock the person out; a burst is counted one by one", async () => {
+  await withKv(async (kv) => {
+    const deps = makeDeps(kv);
+    await handleAuthApi(
+      req("POST", "/auth/register", { email: "me@example.com", password: "hunter2secret" }),
+      deps,
+    );
+    const login = async (password: string, ip: string) =>
+      (await handleAuthApi(
+        req("POST", "/auth/login", { email: "me@example.com", password }),
+        deps,
+        ip,
+      )).status;
+    const guesses = await Promise.all(
+      Array.from({ length: 30 }, (_, i) => login(`wrong-guess-${i}`, "203.0.113.9")),
+    );
+    for (let i = 0; i < 10; i++) guesses.push(await login(`wrong-again-${i}`, "203.0.113.9"));
+    assertEquals(guesses.filter((s) => s === 401).length, 10);
+    assertEquals(await login("hunter2secret", "203.0.113.9"), 429);
+    assertEquals(await login("hunter2secret", "198.51.100.7"), 302);
+  });
+});
+
+Deno.test("base URL: production does not start without it; elsewhere links follow the request", () => {
+  const env = (vars: Record<string, string>) => ({ get: (k: string) => vars[k] });
+  assertThrows(
+    () => baseUrlFrom(env({ DENO_TIMELINE: "production" })),
+    Error,
+    "PLANCEL_BASE_URL",
+  );
+  assertThrows(() => baseUrlFrom(env({ DENO_TIMELINE: "production", PLANCEL_BASE_URL: "" })));
+  assertEquals(
+    baseUrlFrom(env({ DENO_TIMELINE: "production", PLANCEL_BASE_URL: "https://app.test/" })),
+    "https://app.test",
+  );
+  assertEquals(baseUrlFrom(env({ DENO_TIMELINE: "git-branch/canary" })), undefined);
+  assertEquals(baseUrlFrom(env({})), undefined);
 });

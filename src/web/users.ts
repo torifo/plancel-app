@@ -131,7 +131,7 @@ export const MAGIC_TTL_MS = 15 * 60 * 1000;
 export const LINE_CODE_TTL_MS = 10 * 60 * 1000;
 export const MAGIC_RATE_LIMIT = 3; // per hour per address
 const MAGIC_RATE_WINDOW_MS = 60 * 60 * 1000;
-const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+export const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 
 // ---------- users ----------
 
@@ -150,8 +150,10 @@ export function findUserByEmail(kv: Deno.Kv, email: string): Promise<WebUser | n
   return userIdFromIndex(kv, [BY_EMAIL, normalizeEmail(email)]);
 }
 
-export function findUserByGoogleSub(kv: Deno.Kv, sub: string): Promise<WebUser | null> {
-  return userIdFromIndex(kv, [BY_GOOGLE, sub]);
+export async function findUserByGoogleSub(kv: Deno.Kv, sub: string): Promise<WebUser | null> {
+  const user = await userIdFromIndex(kv, [BY_GOOGLE, sub]);
+  // An index entry can be left from a Google account the user has since swapped.
+  return user?.google?.sub === sub ? user : null;
 }
 
 export function findUserByIcsSecret(kv: Deno.Kv, secret: string): Promise<WebUser | null> {
@@ -171,26 +173,25 @@ export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-/** Total registered users — the signup-cap gate (owner 2026-07-23). */
-export async function countUsers(kv: Deno.Kv): Promise<number> {
+/** Registered users, or only those whose address nobody proved — the signup-cap gate (owner 2026-07-23). */
+export async function countUsers(kv: Deno.Kv, unverifiedOnly = false): Promise<number> {
   let n = 0;
-  for await (const _ of kv.list({ prefix: [USER] })) n++;
+  for await (const e of kv.list<WebUser>({ prefix: [USER] })) {
+    if (!unverifiedOnly || e.value.emailVerified === false) n++;
+  }
   return n;
 }
 
-async function putUser(kv: Deno.Kv, user: WebUser): Promise<void> {
-  await kv.set([USER, user.id], user);
-}
-
-export async function getOrCreateUserByEmail(
+/** Makes the account for an address nobody holds; null when someone does, even since a moment ago. */
+export async function createUserByEmail(
   kv: Deno.Kv,
   email: string,
   ids: AuthIds,
   opts: { emailVerified?: boolean; passwordHash?: string | null } = {},
-): Promise<WebUser> {
+): Promise<WebUser | null> {
   const norm = normalizeEmail(email);
-  const existing = await findUserByEmail(kv, norm);
-  if (existing !== null) return existing;
+  const held = await kv.get<string>([BY_EMAIL, norm]);
+  if (held.value !== null && await getUser(kv, held.value) !== null) return null;
   const now = ids.nowIso();
   const mailSecret = ids.randomToken();
   const user: WebUser = {
@@ -213,38 +214,89 @@ export async function getOrCreateUserByEmail(
     created_at: now,
     updated_at: now,
   };
-  await kv.atomic()
+  const made = await kv.atomic()
+    .check(held)
     .set([USER, user.id], user)
     .set([BY_EMAIL, norm], user.id)
     .set([ICS, user.icsSecret], user.id)
     .set([MAIL, mailSecret], user.id)
     .commit();
-  return user;
+  return made.ok ? user : null;
 }
 
+export async function getOrCreateUserByEmail(
+  kv: Deno.Kv,
+  email: string,
+  ids: AuthIds,
+): Promise<WebUser> {
+  return await findUserByEmail(kv, email) ?? await createUserByEmail(kv, email, ids) ??
+    (await findUserByEmail(kv, email))!;
+}
+
+/** `mutate` may add its index writes to `tx`, so they land with the record or not at all. */
 export async function updateUser(
   kv: Deno.Kv,
   id: string,
-  mutate: (u: WebUser) => WebUser,
+  mutate: (u: WebUser, tx: Deno.AtomicOperation) => WebUser,
   ids: AuthIds,
 ): Promise<WebUser | null> {
-  const cur = await getUser(kv, id);
-  if (cur === null) return null;
-  const next = { ...mutate(cur), updated_at: ids.nowIso() };
-  await putUser(kv, next);
-  return next;
+  // Checked write: a plain read-then-put wrote back what another request had just taken away.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const e = await kv.get([USER, id]);
+    const cur = webUserSchema.safeParse(e.value);
+    if (!cur.success) return null;
+    const tx = kv.atomic().check(e);
+    const next = { ...mutate(cur.data, tx), updated_at: ids.nowIso() };
+    if ((await tx.set([USER, id], next).commit()).ok) return next;
+  }
+  return null;
 }
 
-/** Links a Google account (sub index + sealed refresh token) to a user. */
+/** Links a Google account (sub index + sealed refresh token), or unlinks with null; the one before stops signing in. */
 export async function linkGoogle(
   kv: Deno.Kv,
   userId: string,
-  google: WebUserGoogle,
+  google: WebUserGoogle | null,
   ids: AuthIds,
 ): Promise<WebUser | null> {
-  const user = await updateUser(kv, userId, (u) => ({ ...u, google }), ids);
-  if (user !== null) await kv.set([BY_GOOGLE, google.sub], userId);
-  return user;
+  return await updateUser(kv, userId, (u, tx) => {
+    if (u.google !== null && u.google.sub !== google?.sub) tx.delete([BY_GOOGLE, u.google.sub]);
+    if (google !== null) tx.set([BY_GOOGLE, google.sub], userId);
+    return { ...u, google };
+  }, ids);
+}
+
+/** The owner of a never-proven address came in by mail: every way in set up before goes, as a stranger may have made the account. */
+export async function claimAccount(kv: Deno.Kv, userId: string, ids: AuthIds): Promise<boolean> {
+  const icsSecret = ids.randomToken(), mailSecret = ids.randomToken();
+  const done = await updateUser(kv, userId, (u, tx) => {
+    tx.delete([ICS, u.icsSecret]).set([ICS, icsSecret], userId).set([MAIL, mailSecret], userId);
+    if (u.mailSecret !== null) tx.delete([MAIL, u.mailSecret]);
+    if (u.altEmail !== null) tx.delete([BY_EMAIL, u.altEmail]);
+    if (u.google !== null) tx.delete([BY_GOOGLE, u.google.sub]);
+    if (u.lineUserId !== null) tx.delete([BY_LINE, u.lineUserId]);
+    if (u.lineLinkCode !== null) tx.delete([LINE_CODE, u.lineLinkCode]);
+    if (u.apiToken !== null) tx.delete([APITOKEN, u.apiToken]);
+    return {
+      ...u,
+      emailVerified: true,
+      passwordHash: null,
+      altEmail: null,
+      google: null,
+      lineUserId: null,
+      lineLinkCode: null,
+      apiToken: null,
+      icsSecret,
+      mailSecret,
+    };
+  }, ids);
+  if (done === null) return false;
+  // Sessions first, as a session can issue a token. They are keyed by cookie, so this walks them all.
+  for await (const e of kv.list({ prefix: [SESSION] })) {
+    if (sessionSchema.safeParse(e.value).data?.userId === userId) await kv.delete(e.key);
+  }
+  await deleteAllApiTokens(kv, userId);
+  return true;
 }
 
 /**
@@ -983,7 +1035,12 @@ export async function deleteSession(kv: Deno.Kv, sid: string): Promise<void> {
 
 // ---------- magic links ----------
 
-const magicSchema = z.object({ email: z.string(), expiresAt: z.number() });
+const magicSchema = z.object({
+  email: z.string(),
+  expiresAt: z.number(),
+  /** Set when the link proves a second login address for this account, instead of signing in. */
+  altFor: z.string().nullable().default(null),
+});
 const magicRateSchema = z.object({ count: z.number() });
 
 /** True if this address may be sent another link (counts the attempt). */
@@ -996,26 +1053,34 @@ export async function allowMagicSend(kv: Deno.Kv, email: string): Promise<boolea
   return true;
 }
 
-export async function createMagicLink(kv: Deno.Kv, email: string, ids: AuthIds): Promise<string> {
+export async function createMagicLink(
+  kv: Deno.Kv,
+  email: string,
+  ids: AuthIds,
+  altFor: string | null = null,
+): Promise<string> {
   const token = ids.randomToken();
   await kv.set([MAGIC, token], {
     email: normalizeEmail(email),
     expiresAt: ids.nowMs() + MAGIC_TTL_MS,
+    altFor,
   }, { expireIn: MAGIC_TTL_MS });
   return token;
 }
 
-/** Single-use: deletes the token on read; null when unknown or expired. */
+/** Single-use: deletes the token on read (a second address's link only when `viewerId` is its account); null when unknown or expired. */
 export async function consumeMagicLink(
   kv: Deno.Kv,
   token: string,
   nowMs: number,
-): Promise<string | null> {
+  viewerId: string | null = null,
+): Promise<{ email: string; altFor: string | null } | null> {
   const e = await kv.get([MAGIC, token]);
   const parsed = magicSchema.safeParse(e.value);
   if (!parsed.success) return null;
-  await kv.delete([MAGIC, token]);
-  return parsed.data.expiresAt > nowMs ? parsed.data.email : null;
+  const { email, expiresAt, altFor } = parsed.data;
+  if (altFor === null || altFor === viewerId) await kv.delete([MAGIC, token]);
+  return expiresAt > nowMs ? { email, altFor } : null;
 }
 
 // ---------- oauth state ----------

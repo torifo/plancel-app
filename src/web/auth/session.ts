@@ -3,6 +3,8 @@
  * `Secure` only over https so local http dev still works).
  */
 export const SESSION_COOKIE = "plancel_session";
+/** Ties a trip to Google to the browser that started it: holds the same `state`. */
+export const OAUTH_COOKIE = "plancel_oauth";
 
 export function getCookie(req: Request, name: string): string | null {
   const header = req.headers.get("cookie");
@@ -15,12 +17,13 @@ export function getCookie(req: Request, name: string): string | null {
   return null;
 }
 
-export function isSecureRequest(req: Request): boolean {
-  return new URL(req.url).protocol === "https:";
-}
-
 export function sessionSetCookie(sid: string, maxAgeSec: number, secure: boolean): string {
   return `${SESSION_COOKIE}=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}` +
+    (secure ? "; Secure" : "");
+}
+
+export function oauthSetCookie(state: string, maxAgeSec: number, secure: boolean): string {
+  return `${OAUTH_COOKIE}=${state}; Path=/auth; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}` +
     (secure ? "; Secure" : "");
 }
 
