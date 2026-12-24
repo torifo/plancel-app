@@ -20,6 +20,7 @@ function makeDeps(parsers: Parser[]) {
       jobs.push(j);
       return Promise.resolve();
     },
+    allowed: () => Promise.resolve(true),
   };
   return { deps, jobs };
 }
@@ -35,6 +36,32 @@ Deno.test("parse api: missing token -> 400", async () => {
   const { deps } = makeDeps([]);
   const res = await handleParseApi(reqOf({ type: "text", content: "x" }, null), deps);
   assertEquals(res.status, 400);
+});
+
+Deno.test("parse api: past the day's cap no model is asked, and an unreadable body does not count", async () => {
+  let asked = 0;
+  let counted = 0;
+  const { deps, jobs } = makeDeps([{
+    name: "p1",
+    supports: () => true,
+    parse: () => {
+      asked++;
+      return Promise.resolve({ raw_response: "{}", output: null });
+    },
+  }]);
+  deps.allowed = () => {
+    counted++;
+    return Promise.resolve(false);
+  };
+
+  assertEquals((await handleParseApi(reqOf({ type: "text", content: "" }), deps)).status, 400);
+  assertEquals(counted, 0);
+
+  const res = await handleParseApi(reqOf({ type: "text", content: "8/15 19:00 鮨さいとう" }), deps);
+  assertEquals(res.status, 429);
+  // The page shows `message` as it is.
+  assertEquals((await res.json()).message.includes("1日50件まで"), true);
+  assertEquals([asked, jobs.length], [0, 0]);
 });
 
 Deno.test("parse api: pasted mail -> parsed fields mapped to the web shape", async () => {
@@ -143,6 +170,22 @@ Deno.test("parse api: image content routes through the image chain (vision)", as
 
 // ADR-13: a provider that stopped answering used to be indistinguishable from
 // a mail nobody could read — same 200, same "failed", and nothing in the log.
+Deno.test("parse api: a photo past the limit is refused before anything reads it", async () => {
+  let asked = 0;
+  const { deps, jobs } = makeDeps([MockParser("v1", () => {
+    asked++;
+    return undefined;
+  })]);
+  const photo = (mb: number) =>
+    reqOf({ type: "image", content: `data:image/jpeg;base64,${"A".repeat(mb * 1024 * 1024)}` });
+  const over = await handleParseApi(photo(9), deps);
+  assertEquals(over.status, 413);
+  assertEquals((await over.json()).error, "too large");
+  assertEquals([asked, jobs.length], [0, 0]);
+  assertEquals((await handleParseApi(photo(5), deps)).status, 200);
+  assertEquals(asked, 1);
+});
+
 Deno.test("parse api: no provider answered -> reason unavailable, logged as an error", async () => {
   // Undated on purpose: the rule-based floor must have nothing to offer here.
   const text = "鮨さいとうを予約したい";

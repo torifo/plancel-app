@@ -731,6 +731,39 @@ Deno.test("notices: one bundled message per user, sent once, retried after a fai
   }
 });
 
+// LINE's free 200 a month carry everybody's deadlines, so nothing else may use them up.
+Deno.test("notices and proposals: LINE carries three a day per person, the rest wait for tomorrow", async () => {
+  const kv = await Deno.openKv(":memory:");
+  try {
+    const ids = makeAuthIds();
+    const a = await getOrCreateUserByEmail(kv, "a@x.jp", ids);
+    await linkLineUser(kv, a.id, "U-a", ids);
+    await putResv(kv, a.ledgerId, "R1", "free24", "candidate", NOW + 30 * 24 * H);
+    const pushed: { to: string; text: string }[] = [];
+    const sweep = async (at: number) => {
+      const deps = withLine(makeDeps(kv, [], at), pushed);
+      return await sweepNotices(deps) + await sweepSuggestionNotifications(deps);
+    };
+    for (let i = 0; i < 6; i++) {
+      await queueNotice(kv, a.id, `${i}`, `${i} 件目`);
+      await setSuggestion(kv, a.ledgerId, "R1", {
+        action: "cancel",
+        byUserId: "ME",
+        byName: "@toriforiumu",
+        at: iso(NOW),
+        notifiedAt: null,
+        note: null,
+      });
+      await sweep(NOW + i * 60_000);
+    }
+    assertEquals(pushed.length, 3);
+    assertEquals(await sweep(NOW + 24 * H), 2);
+    assertEquals(pushed[3]!.text.includes("5 件目"), true);
+  } finally {
+    kv.close();
+  }
+});
+
 Deno.test("notices: one user's failure does not stop the next user", async () => {
   const kv = await Deno.openKv(":memory:");
   try {

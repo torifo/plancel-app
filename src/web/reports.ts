@@ -27,15 +27,15 @@
 import { z } from "zod";
 import { logger } from "../lib/log.ts";
 import { maskPii } from "../parse/mod.ts";
+import { readCappedBody, refuseTooLarge, underDailyCap } from "./limits.ts";
 import type { WebUser } from "./users.ts";
 
 const REPORT = "report";
 const RATE = "report_rate";
+const WISH_PUSH = "wish_push";
 
-/** Rolling window of the per-user cap (fixed window, like `mail_rate`). */
-const RATE_WINDOW_MS = 24 * 60 * 60 * 1000;
 /**
- * Reports one person may file per window. A person clicks "send" a few
+ * Reports one person may file per day (JST). A person clicks "send" a few
  * times a day at most; this only ever stops a browser stuck in a loop from
  * filling KV with the same failure.
  */
@@ -45,11 +45,13 @@ const KEEP_MS = 180 * 24 * 60 * 60 * 1000;
 /** The admin page shows this many, newest first; older ones simply expire. */
 const LIST_LIMIT = 200;
 /**
- * Wishes pushed to LINE per UTC day, everyone's together. Sign-up is open and
+ * Wishes pushed to LINE per day (JST), everyone's together. Sign-up is open and
  * the LINE channel's 200 messages a month also carry the deadline notices, so
  * a flood of wishes must not spend them. Past this they are only listed.
  */
 export const WISH_PUSH_DAILY_CAP = 5;
+/** One person's share of those, so nobody's wishes keep everyone else's from arriving. */
+export const WISH_PUSH_PER_PERSON = 2;
 
 export const REPORT_KINDS = ["error", "request", "system"] as const;
 export type ReportKind = (typeof REPORT_KINDS)[number];
@@ -109,7 +111,8 @@ export interface ReportsDeps {
    * (LINE to the admin accounts in production); resolves to how many it
    * reached. One fault code goes at most once a day, so a fault that repeats
    * every tick costs one message, not a hundred; wishes have
-   * WISH_PUSH_DAILY_CAP; `kind: "error"` never goes. Absent → KV only.
+   * WISH_PUSH_PER_PERSON and WISH_PUSH_DAILY_CAP; `kind: "error"` never goes.
+   * Absent → KV only.
    */
   notify?: (report: Report) => Promise<number>;
   /** Injectable log sink for tests; defaults to stdout. */
@@ -132,10 +135,12 @@ const beaconSchema = z.object({
   ua: z.string().max(300).optional(),
   build: z.string().max(64).optional(),
 });
+/** The longest beacon the page sends is about 6 KB (every field full, in Japanese). */
+const MAX_BEACON_BYTES = 8 * 1024;
 /** One distinct failure is stored once per window, however many phones hit it. */
 const BEACON_SEEN = "beacon_seen";
 const BEACON_SEEN_MS = 24 * 60 * 60 * 1000;
-/** Anonymous writers get a global ceiling per window, not a per-user one. */
+/** Anonymous writers get a global ceiling per day (JST), not a per-user one. */
 const BEACON_DAILY_CAP = 200;
 const BEACON_RATE = "beacon_rate";
 
@@ -164,22 +169,6 @@ const json = (body: unknown, status = 200) =>
   });
 
 const reportKey = (id: string): Deno.KvKey => [REPORT, id];
-
-const rateSchema = z.object({ count: z.number() });
-
-/** True when this caller may file another report (counts the attempt). */
-async function allowReport(
-  kv: Deno.Kv,
-  who: string,
-  cap: number = REPORT_DAILY_CAP,
-): Promise<boolean> {
-  const key = [RATE, who];
-  const cur = rateSchema.safeParse((await kv.get(key)).value);
-  const count = cur.success ? cur.data.count : 0;
-  if (count >= cap) return false;
-  await kv.set(key, { count: count + 1 }, { expireIn: RATE_WINDOW_MS });
-  return true;
-}
 
 const masked = (s: string | undefined): string | null =>
   s === undefined || s === "" ? null : maskPii(s).masked;
@@ -210,12 +199,16 @@ export function reportPushText(report: Report, from: string | null): string {
 async function pushWish(
   deps: ReportsDeps,
   report: Report,
+  who: string,
   log: ReturnType<typeof logger>,
 ): Promise<void> {
   if (deps.notify === undefined) return;
   try {
-    const day = `wish_push:${report.at.slice(0, 10)}`;
-    if (!(await allowReport(deps.kv, day, WISH_PUSH_DAILY_CAP))) {
+    // The person's own share first: past it, they take nothing from everyone's.
+    const allowed =
+      await underDailyCap(deps.kv, [RATE, WISH_PUSH, who], WISH_PUSH_PER_PERSON, report.at) &&
+      await underDailyCap(deps.kv, [RATE, WISH_PUSH], WISH_PUSH_DAILY_CAP, report.at);
+    if (!allowed) {
       log.warn("wish push cap reached; listed only", { id: report.id });
       return;
     }
@@ -252,7 +245,7 @@ export async function handleReportsApi(
 
   const rateKey = who.user?.id ?? who.ledger;
   if (rateKey === null || rateKey === undefined) return json({ error: "login required" }, 401);
-  if (!(await allowReport(deps.kv, rateKey))) {
+  if (!(await underDailyCap(deps.kv, [RATE, rateKey], REPORT_DAILY_CAP, deps.ids.nowIso()))) {
     log.warn("report cap reached; dropped", { who: rateKey, kind: sub.kind });
     return json({ error: "rate limited" }, 429);
   }
@@ -285,7 +278,7 @@ export async function handleReportsApi(
     build: report.build,
   });
   // Not awaited: whoever wrote it must not wait on LINE, or see it fail.
-  if (report.kind === "request") void pushWish(deps, report, log);
+  if (report.kind === "request") void pushWish(deps, report, rateKey, log);
   return json({ ok: true, id: report.id }, 201);
 }
 
@@ -302,12 +295,6 @@ export async function recordSystemReport(
     path?: string;
     build?: string;
     ua?: string;
-    /**
-     * What "the same fault" means for the once-a-day push. Defaults to the
-     * code; the beacon passes the code plus its failure digest, so a NEW way
-     * of failing to boot is still an alarm on a day that already had one.
-     */
-    pushKey?: string;
   },
 ): Promise<Report> {
   const log = logger("web.reports", deps.logWrite !== undefined ? { write: deps.logWrite } : {});
@@ -333,7 +320,7 @@ export async function recordSystemReport(
   if (deps.notify !== undefined) {
     // Claim the day for this code before pushing, so a push that throws is not
     // retried every tick against a channel that is already unhappy.
-    const key = [PUSHED, fault.pushKey ?? fault.code];
+    const key = [PUSHED, fault.code];
     const claimed = await deps.kv.atomic()
       .check({ key, versionstamp: null })
       .set(key, { at: report.at }, { expireIn: PUSH_WINDOW_MS })
@@ -365,26 +352,25 @@ export async function recordSystemReport(
  * app's own error reporter sat below the line that threw and never ran.
  *
  * No login (the page died before login), so: a fixed tiny shape, one stored
- * report per distinct failure per day, and a global daily ceiling. The
- * response says nothing a probe could use.
+ * report per distinct failure per day, and a global daily ceiling. The admins
+ * are told once a day however the failures differ — anyone can word a new one.
+ * The response says nothing a probe could use.
  */
 export async function handleBeaconApi(req: Request, deps: ReportsDeps): Promise<Response> {
   const log = logger("web.reports", deps.logWrite !== undefined ? { write: deps.logWrite } : {});
   if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+  const { body: raw, tooLarge } = await readCappedBody(req, MAX_BEACON_BYTES);
+  if (tooLarge) return refuseTooLarge();
   let body: unknown;
   try {
-    body = await req.json();
+    body = JSON.parse(raw);
   } catch {
     return json({ error: "invalid" }, 400);
   }
   const parsed = beaconSchema.safeParse(body);
   if (!parsed.success) return json({ error: "invalid" }, 400);
   const b = parsed.data;
-
-  const rate = rateSchema.safeParse((await deps.kv.get([BEACON_RATE])).value);
-  const count = rate.success ? rate.data.count : 0;
-  if (count >= BEACON_DAILY_CAP) return json({ ok: true, stored: false }, 202);
-  await deps.kv.set([BEACON_RATE], { count: count + 1 }, { expireIn: BEACON_SEEN_MS });
+  const at = deps.ids.nowIso();
 
   // The same message at the same place is one fault, not one per phone.
   const digest = await crypto.subtle.digest(
@@ -393,18 +379,19 @@ export async function handleBeaconApi(req: Request, deps: ReportsDeps): Promise<
   );
   const hash = [...new Uint8Array(digest)].slice(0, 12).map((x) => x.toString(16).padStart(2, "0"))
     .join("");
-  const seen = await deps.kv.atomic()
-    .check({ key: [BEACON_SEEN, hash], versionstamp: null })
-    .set([BEACON_SEEN, hash], { at: deps.ids.nowIso() }, { expireIn: BEACON_SEEN_MS })
-    .commit();
-  if (!seen.ok) {
+  // Asked before the count: a repeat must not use up the day for a new failure.
+  const seen = await deps.kv.get([BEACON_SEEN, hash]);
+  if (seen.value !== null) {
     log.warn("page failed to boot (already recorded today)", { hash, where: b.where ?? null });
     return json({ ok: true, stored: false }, 202);
   }
+  const claimed = await underDailyCap(deps.kv, [BEACON_RATE], BEACON_DAILY_CAP, at) &&
+    (await deps.kv.atomic().check(seen)
+      .set([BEACON_SEEN, hash], { at }, { expireIn: BEACON_SEEN_MS }).commit()).ok;
+  if (!claimed) return json({ ok: true, stored: false }, 202);
 
   await recordSystemReport(deps, {
     code: "boot",
-    pushKey: `boot:${hash}`,
     detail: `${b.message}${b.where ? ` @ ${b.where}` : ""}${b.stack ? `\n${b.stack}` : ""}`,
     path: "/",
     ...(b.build !== undefined ? { build: b.build } : {}),

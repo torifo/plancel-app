@@ -59,6 +59,9 @@ export const parseJobSchema = z.object({
   /** Why a valid primary parse was sent to a second provider. Absent on
    * historical jobs and on the ordinary single-provider path. */
   review_reasons: z.array(parserReviewReasonSchema).optional(),
+  /** Who sent the input — the only person whose LINE choice buttons may resolve
+   * this job. Absent on jobs LINE did not create and on historical ones. */
+  created_by: z.string().min(1).optional(),
   created_at: isoDateTimeSchema,
 });
 

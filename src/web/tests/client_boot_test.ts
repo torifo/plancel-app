@@ -193,6 +193,9 @@ Deno.test("client: the inline script runs top to bottom at page load without thr
     throw new Error(`page load threw at ${where}: ${err.name}: ${err.message}`);
   }
   assertEquals(thrown, null);
+  // The login screen is a finished boot: without the flag, the beacon reports every visitor
+  // who has not logged in as a page that would not start.
+  assertEquals((globals.window as { __plancelBooted?: boolean }).__plancelBooted, true);
 });
 
 // The beacon has to be the FIRST script and must itself survive a stand-in

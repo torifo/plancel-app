@@ -4,6 +4,8 @@
  *
  * Flow per event:
  *   - signature invalid            -> 401, nothing processed
+ *   - group / multi-person chat    -> ignored: a reply there is read by everyone
+ *                        in the chat, and every reply here is about one ledger
  *   - sender resolution            -> the sender's LINE userId is looked up in
  *                        the per-user link index (`findUserByLineUserId`); the
  *                        resolved user's ledger is the ONLY one this event can
@@ -15,14 +17,16 @@
  *                        the table lives in web-commands.ts and is what the
  *                        LINE rich menu's buttons send)
  *   - short text matching none     -> the command list, NOT the parse pipeline
- *   - text/image message           -> common parse pipeline (runParseChain)
+ *   - text/image message           -> common parse pipeline (runParseChain), up to
+ *                        LINE_PARSE_DAILY_CAP a day per linked person
  *       parsed        -> reservation registered (WEB ledger when `deps.web` is
  *                        wired — LINE v2 #4 — else the core domain layer),
  *                        reply summary
  *       needs_review  -> FieldConflict: Quick Reply buttons (one tap, never retype —
  *                        SDD §5); missing fields: reply listing ONLY what is missing
  *       failed        -> reply "読み取れませんでした"
- *   - postback (conflict choice)   -> narrow that conflict to the chosen option;
+ *   - postback (conflict choice)   -> only from the person whose message raised it:
+ *                        narrow that conflict to the chosen option;
  *                        when no conflict remains and validation passes, register
  *                        the reservation and mark the ParseJob resolved
  *
@@ -51,9 +55,11 @@ import type { ParseInput, Parser, ParserChainConfig } from "../parse/mod.ts";
 import { logger, newCorrelationId } from "../lib/log.ts";
 import { verifyLineSignature } from "./signature.ts";
 import { findUserByLineUserId, type WebUser } from "../web/users.ts";
+import { underDailyCap } from "../web/limits.ts";
 import {
   applyWebPostback,
   buildCommandReply,
+  buildDailyCapReply,
   buildUnknownCommandReply,
   type LineWebDeps,
   LINK_GUIDE_TEXT,
@@ -111,6 +117,17 @@ export interface LineWebhookResult {
 }
 
 const POSTBACK_PREFIX = "resolve";
+
+const RATE = "line_rate";
+/**
+ * Texts and photos read per linked person per day (JST), as many as forwarded
+ * mail gets: each one spends the free LLM quota everybody shares. Standalone
+ * mode has no KV to count in and admits only its allowlist.
+ */
+export const LINE_PARSE_DAILY_CAP = 50;
+
+/** What a job keeps of a photo: a small one whole, a larger one's head. */
+const MAX_STORED_PHOTO_CHARS = 16 * 1024;
 
 function chainIds(ctx: ToolContext) {
   return {
@@ -247,6 +264,10 @@ export async function handleLineWebhook(
       handled.push("ignored:no-sender");
       continue;
     }
+    if (event.source?.type !== "user") {
+      handled.push("ignored:not-one-to-one");
+      continue;
+    }
     // Per-user link = the authorization. In standalone mode (no `web`) there is
     // no link index, so the legacy allowlist stays the ONLY gate, including its
     // fail-closed empty case. With `web` wired it can only narrow who may
@@ -264,14 +285,15 @@ export async function handleLineWebhook(
       handled.push(`ignored:${event.type}`);
       continue;
     }
+    const senderId = sender?.id ?? userId;
     // A wired web surface with an unresolved sender means "not linked yet":
     // the only thing such an event can do is complete the link.
     if (deps.web !== undefined && web === null) {
       handled.push(await handleUnlinked(event, deps, deps.web, userId, log));
     } else if (event.type === "message") {
-      handled.push(await handleMessage(event, deps, web, log));
+      handled.push(await handleMessage(event, deps, web, senderId, log));
     } else if (event.type === "postback") {
-      handled.push(await handlePostback(event, deps, web));
+      handled.push(await handlePostback(event, deps, web, senderId));
     } else {
       handled.push(`ignored:${event.type}`);
     }
@@ -307,6 +329,7 @@ async function handleMessage(
   event: LineWebhookEvent,
   deps: LineWebhookDeps,
   web: WebCtx | null,
+  senderId: string,
   log: ReturnType<typeof logger>,
 ): Promise<string> {
   const replyToken = event.replyToken as string;
@@ -329,6 +352,21 @@ async function handleMessage(
     }
   }
 
+  // Counted before the photo is fetched, so past the cap a message costs nothing but this reply.
+  const readable = message?.type === "text" || message?.type === "image";
+  if (
+    readable && web !== null &&
+    !await underDailyCap(
+      web.deps.kv,
+      [RATE, web.user.id],
+      LINE_PARSE_DAILY_CAP,
+      web.deps.ids.nowIso(),
+    )
+  ) {
+    await deps.client.reply(replyToken, [buildDailyCapReply(LINE_PARSE_DAILY_CAP)]);
+    return "web:daily-cap";
+  }
+
   let input: ParseInput;
   if (message?.type === "text" && message.text !== undefined) {
     input = { type: "text", content: message.text, correlation_id };
@@ -343,13 +381,16 @@ async function handleMessage(
     return `ignored:message-${message?.type ?? "unknown"}`;
   }
 
-  const job = await runParseChain(
+  const parsed = await runParseChain(
     input,
     deps.chainConfig,
     deps.parsers,
     deps.ctx.clock,
     chainIds(deps.ctx),
   );
+  const job: ParseJob = { ...parsed, created_by: senderId };
+  // A whole photo does not fit in a KV value (64 KiB), and a failed save leaves its sender unanswered.
+  if (job.input_type === "image") job.raw_input = job.raw_input.slice(0, MAX_STORED_PHOTO_CHARS);
   await deps.ctx.store.putParseJob(job);
   const failures = parserFailures(job);
   const outcome = {
@@ -392,6 +433,7 @@ async function handlePostback(
   event: LineWebhookEvent,
   deps: LineWebhookDeps,
   web: WebCtx | null,
+  senderId: string,
 ): Promise<string> {
   const replyToken = event.replyToken as string;
   const data = event.postback?.data ?? "";
@@ -414,7 +456,7 @@ async function handlePostback(
   }
 
   const job = await deps.ctx.store.getParseJob(jobId);
-  if (job === null || job.status !== "needs_review") {
+  if (job === null || job.status !== "needs_review" || job.created_by !== senderId) {
     await deps.client.reply(replyToken, [{
       type: "text",
       text: "この選択はもう済んでいるか、見つかりませんでした。",

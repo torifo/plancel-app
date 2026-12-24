@@ -1,11 +1,11 @@
 import { assertEquals, assertStringIncludes } from "jsr:@std/assert@^1.0.19";
-import { InMemoryStore } from "../../core/store/mod.ts";
+import { InMemoryStore, KvStore } from "../../core/store/mod.ts";
 import { VirtualClock } from "../../core/clock/mod.ts";
 import { MockParser } from "../../parse/mod.ts";
 import type { ParserChainConfig } from "../../parse/mod.ts";
 import type { ToolContext } from "../../mcp/context.ts";
 import { signLineBody } from "../signature.ts";
-import { handleLineWebhook, type LineWebhookDeps } from "../webhook.ts";
+import { handleLineWebhook, LINE_PARSE_DAILY_CAP, type LineWebhookDeps } from "../webhook.ts";
 import type { LineMessagingClient, LineQuickReplyItem, LineTextMessage } from "../types.ts";
 import { applyPolicyChoice, type LineWebDeps } from "../web-commands.ts";
 import type { CancellationPolicyOrUnknown } from "../../core/schema/mod.ts";
@@ -80,6 +80,15 @@ function textEvent(text: string, userId = OWNER) {
     replyToken: "reply-1",
     source: { type: "user", userId },
     message: { id: "m1", type: "text", text },
+  };
+}
+
+function photoEvent(id: string, userId = OWNER) {
+  return {
+    type: "message",
+    replyToken: "reply-1",
+    source: { type: "user", userId },
+    message: { id, type: "image" },
   };
 }
 
@@ -250,6 +259,25 @@ Deno.test("webhook: image message -> content downloaded and parsed via image cha
   assertEquals(jobs[0]?.input_type, "image");
   assertStringIncludes(jobs[0]?.raw_input ?? "", "data:image/png;base64,AAAA");
   assertStringIncludes(replies[0]?.messages[0]?.text ?? "", "登録しました: 宿");
+});
+
+Deno.test("webhook: a photo larger than one KV value is still read and answered", async () => {
+  const store = await KvStore.open(":memory:");
+  try {
+    const { deps, replies } = makeDeps({ ctx: { ...makeCtx(), store } });
+    deps.client.getMessageContent = () =>
+      Promise.resolve({ mimeType: "image/jpeg", base64: "A".repeat(300_000) });
+    deps.parsers = [MockParser("vision", () => ({
+      raw_response: "{}",
+      output: { service_name: "宿", starts_at: "2026-08-10T15:00:00+09:00" },
+    }))];
+
+    assertEquals((await post(deps, [photoEvent("img-big")])).handled, ["registered"]);
+    assertStringIncludes(replies[0]?.messages[0]?.text ?? "", "登録しました: 宿");
+    assertEquals((await store.listParseJobs()).length, 1);
+  } finally {
+    await store.close();
+  }
 });
 
 // ---- WEB-ledger check / narrow update (LINE v2 #2 + #3) ----
@@ -1297,6 +1325,105 @@ Deno.test("webhook: postback-resolved registration lands in the web ledger too",
     // ParseJob lifecycle is identical to the core-ledger path.
     assertEquals((await ctx.store.listParseJobs())[0]?.status, "resolved");
     assertStringIncludes(replies[1]?.messages[0]?.text ?? "", "の台帳に候補として入りました");
+  });
+});
+
+Deno.test("webhook: past the daily cap nothing is fetched or read, and the sender is told", async () => {
+  await withKv(async (kv) => {
+    const { web, seed } = await makeWebDeps(kv);
+    await seed(OTHER_EMAIL, OTHER);
+    let asked = 0;
+    const { deps, replies, contentRequests } = makeDeps({ web });
+    deps.parsers = [MockParser("vision", () => {
+      asked++;
+      return undefined;
+    })];
+    for (let i = 0; i < LINE_PARSE_DAILY_CAP; i++) await post(deps, [photoEvent(`img-${i}`)]);
+
+    assertEquals((await post(deps, [photoEvent("img-over")])).handled, ["web:daily-cap"]);
+    assertEquals(contentRequests.includes("img-over"), false);
+    assertEquals(asked, LINE_PARSE_DAILY_CAP);
+    assertStringIncludes(replies.at(-1)?.messages[0]?.text ?? "", `1日${LINE_PARSE_DAILY_CAP}件`);
+
+    // Mail text shares the count; the commands, which ask no model, do not.
+    const mail = "8/1 19時に〇〇を予約";
+    assertEquals((await post(deps, [textEvent(mail)])).handled, ["web:daily-cap"]);
+    assertEquals((await post(deps, [textEvent("確認")])).handled, ["web:check"]);
+    // Someone else still has their own fifty.
+    assertEquals((await post(deps, [photoEvent("img-other", OTHER)])).handled, ["failed"]);
+    assertEquals(contentRequests.includes("img-other"), true);
+  });
+});
+
+Deno.test("webhook: in a group or a multi-person chat nothing is answered, read or changed", async () => {
+  await withKv(async (kv) => {
+    const { web, owner, webIds, seed } = await makeWebDeps(kv);
+    const target = await seed(OTHER_EMAIL, null);
+    const code = await issueLineLinkCode(kv, target.id, makeCodeIds()) ?? "";
+    const r = await seedResv(kv, owner.ledgerId, webIds, {
+      service: "湖畔の宿",
+      startsAt: "2026-08-22T15:00:00+09:00",
+    });
+    const { deps, ctx, replies } = makeDeps({ web, allowedUserIds: new Set<string>() });
+    for (const type of ["group", "room"]) {
+      const source = { type, userId: OWNER, [`${type}Id`]: "C-shared" };
+      const result = await post(deps, [
+        { ...textEvent("確認"), source },
+        { ...textEvent("8/1 19時に〇〇を予約"), source },
+        { ...photoEvent("img-1"), source },
+        { ...textEvent(code), source: { ...source, userId: OTHER } },
+        {
+          type: "postback",
+          replyToken: "reply-2",
+          source,
+          postback: { data: `webact|confirm|${r.id}` },
+        },
+      ]);
+      assertEquals(result.handled, Array(5).fill("ignored:not-one-to-one"));
+    }
+    assertEquals(replies, []);
+    assertEquals(await ctx.store.listParseJobs(), []);
+    assertEquals((await getReservation(kv, owner.ledgerId, r.id))?.status, "candidate");
+    assertEquals(await findUserByLineUserId(kv, OTHER), null);
+  });
+});
+
+Deno.test("webhook: a choice button answers only to the person whose message raised it", async () => {
+  await withKv(async (kv) => {
+    const { web, owner, seed } = await makeWebDeps(kv);
+    const other = await seed(OTHER_EMAIL, OTHER);
+    const text = "土曜19時に〇〇を仮予約しました";
+    const read = (name: string, output: { service_name?: string; starts_at: string }) =>
+      MockParser(name, new Map([[text, { raw_response: "{}", output }]]));
+    const { deps, ctx, replies } = makeDeps({ web });
+    deps.parsers = [
+      read("p1", { starts_at: "2026-08-01T19:00:00+09:00" }),
+      read("p2", { service_name: "〇〇", starts_at: "2026-08-01T19:30:00+09:00" }),
+    ];
+    await post(deps, [textEvent(text)]);
+    const data = postbackData(replies[0]?.messages[0]?.quickReply?.items[1]);
+    const tap = async (userId: string) =>
+      (await post(deps, [{
+        type: "postback",
+        replyToken: "reply-2",
+        source: { type: "user", userId },
+        postback: { data },
+      }])).handled;
+
+    assertEquals(await tap(OTHER), ["postback:stale"]);
+    assertEquals(await listReservations(kv, other.ledgerId), []);
+    const job = (await ctx.store.listParseJobs())[0]!;
+    assertEquals(job.status, "needs_review");
+    assertEquals(job.created_by, owner.id);
+
+    // Saved before jobs named their creator: nobody can be shown to own it.
+    const { created_by: _by, ...unnamed } = job;
+    await ctx.store.putParseJob(unnamed);
+    assertEquals(await tap(OWNER), ["postback:stale"]);
+
+    await ctx.store.putParseJob(job);
+    assertEquals(await tap(OWNER), ["postback:registered"]);
+    assertEquals((await listReservations(kv, owner.ledgerId)).length, 1);
   });
 });
 

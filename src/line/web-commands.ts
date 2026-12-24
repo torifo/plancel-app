@@ -579,6 +579,17 @@ export function buildUnknownCommandReply(): LineTextMessage {
   );
 }
 
+/** Past the day's cap on readings (`LINE_PARSE_DAILY_CAP`): when to come back, and what works now. */
+export function buildDailyCapReply(cap: number): LineTextMessage {
+  return withMenu(
+    text([
+      `LINEで読み取れるのは1日${cap}件までです。続きは明日また送ってください。`,
+      `急ぎの予約はWebで追加できます: ${APP_LEDGER_URL}`,
+    ].join("\n")),
+    null,
+  );
+}
+
 /** The one dispatcher — the webhook never branches on a command itself. */
 export function buildCommandReply(
   deps: LineWebDeps,

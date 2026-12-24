@@ -51,17 +51,16 @@ import { fromCoreStages } from "./policy.ts";
 import { createReservation, webCreateSchema, type WebIds } from "./store.ts";
 import { findUserByMailSecret, mailSecretFromAddress, type WebUser } from "./users.ts";
 import { readSvixHeaders, verifySvixSignature } from "./email-signature.ts";
+import { mayPushExtra, readCappedBody, underDailyCap } from "./limits.ts";
 
 const SEEN = "mail_seen";
 const RATE = "mail_rate";
 
 /** One forward is one reservation candidate; 60 days outlives any redelivery. */
 const SEEN_TTL_MS = 60 * 24 * 60 * 60 * 1000;
-/** Rolling window of the per-user cap (fixed window, like `magic_rate`). */
-const RATE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Accepted forwards per user per window. A personal ledger sees a handful of
+ * Accepted forwards per user per day (JST). A personal ledger sees a handful of
  * confirmation mails a day, so this only ever stops a loop (a mail rule
  * forwarding plancel's own mail back to itself) or a leaked address.
  * Env-overridable via PLANCEL_MAIL_DAILY_CAP (read in src/deploy/main.ts).
@@ -76,6 +75,15 @@ const MAX_WEBHOOK_BODY_BYTES = 64 * 1024;
 
 /** Ceiling on the mail text handed to the parsers (LLM cost, not correctness). */
 const MAX_BODY_CHARS = 100 * 1024;
+
+/**
+ * Ceiling on the HTML turned into that text. Higher than the text's own: a
+ * booking site's markup runs to a few hundred KB, with the fees near the end.
+ */
+const MAX_HTML_CHARS = 512 * 1024;
+
+/** Ceiling on the mail as Resend hands it back (text, HTML and headers in one JSON). */
+const MAX_MAIL_BYTES = 5 * 1024 * 1024;
 
 export interface EmailIntakeDeps {
   kv: Deno.Kv;
@@ -140,42 +148,6 @@ const receivedEmailSchema = z.object({
 
 // ---------- helpers ----------
 
-/**
- * Reads at most `max` bytes of the request body. A larger body is reported
- * rather than buffered — `req.text()` would materialize whatever was sent.
- */
-async function readCappedBody(
-  req: Request,
-  max: number,
-): Promise<{ body: string; tooLarge: boolean }> {
-  const declared = Number(req.headers.get("content-length") ?? "");
-  if (Number.isFinite(declared) && declared > max) {
-    await req.body?.cancel();
-    return { body: "", tooLarge: true };
-  }
-  const reader = req.body?.getReader();
-  if (reader === undefined) return { body: "", tooLarge: false };
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > max) {
-      await reader.cancel();
-      return { body: "", tooLarge: true };
-    }
-    chunks.push(value);
-  }
-  const joined = new Uint8Array(size);
-  let at = 0;
-  for (const c of chunks) {
-    joined.set(c, at);
-    at += c.byteLength;
-  }
-  return { body: new TextDecoder().decode(joined), tooLarge: false };
-}
-
 const ENTITIES: Record<string, string> = {
   "&amp;": "&",
   "&lt;": "<",
@@ -192,11 +164,12 @@ const ENTITIES: Record<string, string> = {
  * entities are decoded. The parsers only need the human-readable lines.
  */
 export function htmlToText(html: string): string {
+  // 「|$」: a tag that never closes ends with the mail, instead of being looked for again from every 「<」.
   return html
-    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, " ")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|tr|li|h[1-6]|table|blockquote)>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
+    .replace(/<[^>]+(?:>|$)/g, " ")
     .replace(/&[a-z#0-9]+;/gi, (e) => ENTITIES[e.toLowerCase()] ?? " ")
     .split("\n")
     .map((line) => line.replace(/[ \t 　]+/g, " ").trim())
@@ -215,18 +188,6 @@ function secretFromRecipients(
     if (secret !== null) return secret;
   }
   return null;
-}
-
-const rateSchema = z.object({ count: z.number() });
-
-/** True when this user may take another forward (counts the attempt). */
-async function allowForward(kv: Deno.Kv, userId: string, cap: number): Promise<boolean> {
-  const key = [RATE, userId];
-  const cur = rateSchema.safeParse((await kv.get(key)).value);
-  const count = cur.success ? cur.data.count : 0;
-  if (count >= cap) return false;
-  await kv.set(key, { count: count + 1 }, { expireIn: RATE_WINDOW_MS });
-  return true;
 }
 
 const NOTE_UNREADABLE = "転送メールから予約情報を読み取れませんでした。";
@@ -311,11 +272,12 @@ export async function handleEmailWebhook(
     return empty(200);
   }
 
-  if (!await allowForward(deps.kv, user.id, deps.dailyCap ?? MAIL_DAILY_CAP_DEFAULT)) {
+  const cap = deps.dailyCap ?? MAIL_DAILY_CAP_DEFAULT;
+  if (!await underDailyCap(deps.kv, [RATE, user.id], cap, deps.ids.nowIso())) {
     log.warn("daily forward cap reached; dropped", {
       userId: user.id,
       email_id: event.email_id,
-      cap: deps.dailyCap ?? MAIL_DAILY_CAP_DEFAULT,
+      cap,
     });
     return empty(200);
   }
@@ -355,7 +317,7 @@ async function intake(
   log: Log,
   apiKey: string,
 ): Promise<Response> {
-  const mail = await fetchReceivedEmail(event.email_id, apiKey, deps);
+  const mail = await fetchReceivedEmail(event.email_id, apiKey, deps, log);
   if (mail === null) {
     // Transient upstream failure — the ONE case worth a Resend retry.
     await deps.kv.delete([SEEN, event.email_id]);
@@ -455,7 +417,7 @@ async function intake(
 /** Plain text preferred; an HTML-only mail is stripped. Capped either way. */
 function bodyText(mail: z.infer<typeof receivedEmailSchema>): string {
   const plain = (mail.text ?? "").trim();
-  const text = plain !== "" ? plain : htmlToText(mail.html ?? "");
+  const text = plain !== "" ? plain : htmlToText((mail.html ?? "").slice(0, MAX_HTML_CHARS));
   return text.slice(0, MAX_BODY_CHARS);
 }
 
@@ -464,6 +426,7 @@ async function fetchReceivedEmail(
   emailId: string,
   apiKey: string,
   deps: EmailIntakeDeps,
+  log: Log,
 ): Promise<z.infer<typeof receivedEmailSchema> | null> {
   let res: Response;
   try {
@@ -480,7 +443,10 @@ async function fetchReceivedEmail(
   }
   let payload: unknown;
   try {
-    payload = await res.json();
+    const { body, tooLarge } = await readCappedBody(res, MAX_MAIL_BYTES);
+    if (tooLarge) log.warn("received mail over the size ceiling", { email_id: emailId });
+    // Passed on as a mail with nothing to read: a retry would only bring the same size again.
+    payload = tooLarge ? {} : JSON.parse(body);
   } catch {
     return null;
   }
@@ -490,8 +456,9 @@ async function fetchReceivedEmail(
 
 /**
  * Tells the forwarder the mail was a dead end — LINE only, and only when they
- * linked an account. Delivery failure is logged, never propagated: the mail is
- * already accounted for and Resend must not retry it.
+ * linked an account and are not past the day's `mayPushExtra`. Delivery failure
+ * is logged, never propagated: the mail is already accounted for and Resend must
+ * not retry it.
  */
 async function notifyUnreadable(
   user: WebUser,
@@ -505,6 +472,7 @@ async function notifyUnreadable(
     log.info("no LINE link; unreadable forward not notified", { userId: user.id });
     return;
   }
+  if (!await mayPushExtra(deps.kv, user.id, deps.ids.nowIso())) return;
   try {
     await line.push(lineUserId, unreadableText(subject, deps.baseUrl));
   } catch (err) {

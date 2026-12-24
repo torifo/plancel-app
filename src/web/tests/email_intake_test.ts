@@ -6,6 +6,7 @@ import type { ParseJob } from "../../core/schema/mod.ts";
 import {
   type EmailIntakeDeps,
   handleEmailWebhook,
+  htmlToText,
   isEmailWebhookPath,
   MAIL_DAILY_CAP_DEFAULT,
 } from "../email-intake.ts";
@@ -401,6 +402,62 @@ Deno.test("email intake: an HTML-only mail is stripped to text and parsed", asyn
   });
 });
 
+Deno.test("htmlToText: markup, styles and scripts go; the lines and entities stay", () => {
+  assertEquals(
+    htmlToText(
+      '<html><head><STYLE type="text/css">p { color: red }</STYLE></head><body>' +
+        "<p>翠嶺館&nbsp;様</p><script>let a = 1 < 2;</script ><table><tr><td>8/20</td>" +
+        "<td>15:00</td></tr></table>42,000円<br/>7日前まで無料 &amp; 朝食付き</body></html>",
+    ),
+    "翠嶺館 様\n8/20 15:00\n\n42,000円\n7日前まで無料 & 朝食付き",
+  );
+});
+
+Deno.test("email intake: HTML built to be slow to read is done with at once", async () => {
+  await withKv(async (kv) => {
+    const user = await makeUser(kv);
+    for (const piece of ["<", "<a", "<style>", "<style ", "</style", "&a"]) {
+      const f = makeFixture(kv);
+      f.received = { text: null, html: piece.repeat(Math.floor(1_500_000 / piece.length)) };
+      const req = await signedRequest(
+        eventBody({ to: [addressOf(user)], emailId: `eml_${piece}` }),
+      );
+      const started = performance.now();
+      assertEquals((await handleEmailWebhook(req, f.deps)).status, 200);
+      const took = performance.now() - started;
+      assertEquals(took < 2000, true, `${piece}: ${Math.round(took)}ms`);
+    }
+  });
+});
+
+Deno.test("email intake: only the head of a very long HTML mail is turned into text", async () => {
+  await withKv(async (kv) => {
+    const user = await makeUser(kv);
+    const f = makeFixture(kv);
+    // Markup that comes to no text at all, so only the cut on the HTML itself can stop the tail.
+    const markup = '<td class="spacer"></td>'.repeat(25_000);
+    f.received = { text: null, html: `<p>${MAIL}</p>${markup}<p>末尾</p>` };
+    const req = await signedRequest(eventBody({ to: [addressOf(user)] }));
+    assertEquals((await handleEmailWebhook(req, f.deps)).status, 200);
+    assertEquals(f.jobs[0]?.raw_input, MAIL);
+  });
+});
+
+Deno.test("email intake: a mail too large to hold is not read, and the forwarder is told", async () => {
+  await withKv(async (kv) => {
+    const user = await makeUser(kv);
+    await linkLineUser(kv, user.id, "U-owner", idsFor(kv));
+    const f = makeFixture(kv, { line: true });
+    f.received = { text: `${MAIL}${"。".repeat(2_000_000)}` };
+    const req = await signedRequest(eventBody({ to: [addressOf(user)] }));
+    // 200: a second delivery would be the same size.
+    assertEquals((await handleEmailWebhook(req, f.deps)).status, 200);
+    assertEquals(f.jobs, []);
+    assertEquals(f.pushed.length, 1);
+    assertEquals(logged(f.lines, "received mail over the size ceiling"), true);
+  });
+});
+
 /** 「N日前から◯%」 mail: the boundary the TEXT implies must beat the model's. */
 const MAIL_FROM_BOUNDARY =
   "【予約確認】翠嶺館 8/20 15:00 42,000円 キャンセルは7日前から20%頂戴します";
@@ -518,6 +575,21 @@ Deno.test("email intake: an unparseable forward writes nothing and pushes to LIN
   });
 });
 
+Deno.test("email intake: unparseable forwards push to LINE three times a day at most", async () => {
+  await withKv(async (kv) => {
+    const user = await makeUser(kv);
+    await linkLineUser(kv, user.id, "U-owner", idsFor(kv));
+    const f = makeFixture(kv, { parsers: [MockParser("p1", new Map())], line: true });
+    f.received = { text: "？？？" };
+    for (let i = 0; i < 6; i++) {
+      const body = eventBody({ to: [addressOf(user)], emailId: `eml_${i}` });
+      const req = await signedRequest(body, { id: `msg_${i}` });
+      assertEquals((await handleEmailWebhook(req, f.deps)).status, 200);
+    }
+    assertEquals(f.pushed.length, 3);
+  });
+});
+
 Deno.test("email intake: an unlinked user gets no push on an unparseable forward", async () => {
   await withKv(async (kv) => {
     const user = await makeUser(kv);
@@ -579,6 +651,19 @@ Deno.test("email intake: the daily cap blocks the forward past it and writes not
     assertEquals(logged(f.lines, "daily forward cap reached; dropped"), true);
     // Default is the 50 documented in docs/DEPLOY.md.
     assertEquals(MAIL_DAILY_CAP_DEFAULT, 50);
+  });
+});
+
+Deno.test("email intake: forwards arriving together cannot get past the cap", async () => {
+  await withKv(async (kv) => {
+    const user = await makeUser(kv);
+    const f = makeFixture(kv, { dailyCap: 3 });
+    const all = await Promise.all(Array.from({ length: 12 }, async (_, i) => {
+      const body = eventBody({ to: [addressOf(user)], emailId: `eml_${i}` });
+      return (await handleEmailWebhook(await signedRequest(body), f.deps)).status;
+    }));
+    assertEquals(all, Array(12).fill(200));
+    assertEquals(f.jobs.length, 3);
   });
 });
 

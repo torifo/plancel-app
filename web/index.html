@@ -3949,7 +3949,7 @@
                ここに集まる（ADR-14）。ご要望と異常は LINE にも届く（本人 2026-12-14・09-14）。 -->
           <div class="sec" id="adminReportsSec" style="display:none">
             <div class="sec-h">届いた報告（管理者）</div>
-            <div class="hint" style="margin:0 0 8px">失敗の記録・ご要望・自動検知の異常。同じものは件数でまとめています。ご要望は、LINE を連携していれば LINE にも届きます（1日5件まで）。取り入れるかどうかは読んでから決めます。</div>
+            <div class="hint" style="margin:0 0 8px">失敗の記録・ご要望・自動検知の異常。同じものは件数でまとめています。ご要望は、LINE を連携していれば LINE にも届きます（1日に1人2件・全員で5件まで）。取り入れるかどうかは読んでから決めます。</div>
             <button class="btn-ghost" id="adminReportsLoad">読み込む</button>
             <div id="adminReportsList"></div>
           </div>
@@ -11001,10 +11001,9 @@
       }
       await refresh();
       routeHash();
-      // 起動ビーコン（<body> 直後の <script>）への「ここまで来た」の合図。
-      window.__plancelBooted = true;
     }
-    boot();
+    // 起動ビーコン（<body> 直後の <script>）への「ここまで来た」の合図。ログイン画面やデモを出して終わるのも起動のうち。
+    boot().then(() => { window.__plancelBooted = true; });
     </script>
   </body>
 </html>

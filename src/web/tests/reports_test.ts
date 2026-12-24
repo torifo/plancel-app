@@ -12,6 +12,7 @@ import {
   reportPushText,
   type ReportsDeps,
   WISH_PUSH_DAILY_CAP,
+  WISH_PUSH_PER_PERSON,
 } from "../reports.ts";
 import { getOrCreateUserByEmail, type WebUser } from "../users.ts";
 import { makeAuthIds } from "./users_test.ts";
@@ -158,10 +159,8 @@ async function logged(lines: string[], msg: string, times = 1) {
   throw new Error(`never logged: ${msg}`);
 }
 
-Deno.test("reports: a wish is pushed, an error is not, and the daily cap only lists", async () => {
+Deno.test("reports: a wish is pushed, an error is not, and one person cannot use up the day's pushes", async () => {
   await withKv(async (kv) => {
-    const u = await user(kv, "mom@b.jp");
-    const who = { user: u, ledger: u.ledgerId };
     const lines: string[] = [];
     const pushed: string[] = [];
     const deps: ReportsDeps = {
@@ -171,18 +170,29 @@ Deno.test("reports: a wish is pushed, an error is not, and the daily cap only li
         return Promise.resolve(1);
       },
     };
-    await handleReportsApi(post({ kind: "error", note: "動かない" }), deps, who);
-    for (let i = 1; i <= WISH_PUSH_DAILY_CAP; i++) {
-      await handleReportsApi(post({ kind: "request", note: `w${i}` }), deps, who);
+    const ids = makeAuthIds();
+    const file = async (email: string, body: unknown) => {
+      const u = await getOrCreateUserByEmail(kv, email, ids);
+      return (await handleReportsApi(post(body), deps, { user: u, ledger: u.ledgerId })).status;
+    };
+    await file("mom@b.jp", { kind: "error", note: "動かない" });
+    for (let i = 1; i <= WISH_PUSH_PER_PERSON + 2; i++) {
+      assertEquals(await file("mom@b.jp", { kind: "request", note: `mom${i}` }), 201);
+      if (i <= WISH_PUSH_PER_PERSON) await logged(lines, '"wish pushed"', i);
+      else await logged(lines, "wish push cap reached", i - WISH_PUSH_PER_PERSON);
+    }
+    assertEquals(pushed, ["request:mom1", "request:mom2"]);
+
+    // The rest of the day's pushes are still there for the others — up to everyone's cap.
+    for (let i = WISH_PUSH_PER_PERSON + 1; i <= WISH_PUSH_DAILY_CAP; i++) {
+      await file(`p${i}@b.jp`, { kind: "request", note: `p${i}` });
       await logged(lines, '"wish pushed"', i);
     }
-    assertEquals(
-      (await handleReportsApi(post({ kind: "request", note: "over" }), deps, who)).status,
-      201,
-    );
-    await logged(lines, "wish push cap reached");
-    assertEquals(pushed, ["request:w1", "request:w2", "request:w3", "request:w4", "request:w5"]);
-    assertEquals((await listReports(kv, "request")).length, WISH_PUSH_DAILY_CAP + 1);
+    assertEquals(await file("late@b.jp", { kind: "request", note: "late" }), 201);
+    await logged(lines, "wish push cap reached", 3);
+    assertEquals(pushed.length, WISH_PUSH_DAILY_CAP);
+    // Past either cap a wish is still stored.
+    assertEquals((await listReports(kv, "request")).length, WISH_PUSH_DAILY_CAP + 3);
   });
 });
 
@@ -396,6 +406,48 @@ Deno.test("beacon: shapes it does not know are refused, and nothing is stored", 
   });
 });
 
+Deno.test("beacon: a body past a few KB is refused before it is parsed", async () => {
+  await withKv(async (kv) => {
+    const deps = makeDeps(kv);
+    const res = await handleBeaconApi(beacon({ message: "boom", pad: "x".repeat(20_000) }), deps);
+    assertEquals(res.status, 413);
+    assertEquals(await listReports(kv), []);
+    // The most the page itself ever sends still fits.
+    const full = {
+      message: "起".repeat(300),
+      where: "w".repeat(200),
+      stack: "動".repeat(1500),
+      ua: "u".repeat(300),
+    };
+    assertEquals((await handleBeaconApi(beacon(full), deps)).status, 201);
+  });
+});
+
+Deno.test("beacon: repeats of one failure do not use up the day's count for a new one", async () => {
+  await withKv(async (kv) => {
+    const deps = makeDeps(kv);
+    for (let i = 0; i < 250; i++) await handleBeaconApi(beacon({ message: "same" }), deps);
+    assertEquals((await handleBeaconApi(beacon({ message: "new" }), deps)).status, 201);
+    assertEquals((await listReports(kv)).length, 2);
+  });
+});
+
+Deno.test("beacon: different failures stop being stored at the daily ceiling", async () => {
+  await withKv(async (kv) => {
+    const deps = makeDeps(kv);
+    const statuses: number[] = [];
+    for (let i = 0; i < 230; i += 10) {
+      statuses.push(
+        ...await Promise.all(Array.from({ length: 10 }, async (_, j) => {
+          const body = beacon({ message: `failure ${i + j}` });
+          return (await handleBeaconApi(body, deps)).status;
+        })),
+      );
+    }
+    assertEquals(statuses.filter((status) => status === 201).length, 200);
+  });
+});
+
 Deno.test("system reports: a fault is pushed once a day per code, and a failing push is swallowed", async () => {
   await withKv(async (kv) => {
     const lines: string[] = [];
@@ -446,7 +498,7 @@ Deno.test("system reports: a channel that reaches nobody is logged as a warning,
   });
 });
 
-Deno.test("beacon: a different way of failing to boot is a new alarm on the same day", async () => {
+Deno.test("beacon: however many ways the page fails to boot, the admins are told once a day", async () => {
   await withKv(async (kv) => {
     const pushed: string[] = [];
     const deps: ReportsDeps = {
@@ -457,10 +509,10 @@ Deno.test("beacon: a different way of failing to boot is a new alarm on the same
       },
     };
     await handleBeaconApi(beacon({ message: "first failure", where: "/:1:1" }), deps);
-    await handleBeaconApi(beacon({ message: "first failure", where: "/:1:1" }), deps); // same → quiet
     await handleBeaconApi(beacon({ message: "second failure", where: "/:9:9" }), deps);
-    assertEquals(pushed.length, 2);
+    assertEquals(pushed.length, 1);
     assertStringIncludes(pushed[0]!, "first failure");
-    assertStringIncludes(pushed[1]!, "second failure");
+    // Each one is still in the list.
+    assertEquals((await listReports(kv, "system")).length, 2);
   });
 });

@@ -59,7 +59,8 @@ import { runSteps } from "../cron/steps.ts";
 import { createLineClient } from "../line/client.ts";
 import { handleLineWebhook, type LineWebhookDeps } from "../line/webhook.ts";
 import { handleUserLookup, handleWebApi, isApiPath, isUsersLookupPath } from "../web/api.ts";
-import { handleParseApi, type ParseApiDeps } from "../web/parse-api.ts";
+import { underDailyCap } from "../web/limits.ts";
+import { handleParseApi, PARSE_DAILY_CAP, type ParseApiDeps } from "../web/parse-api.ts";
 import {
   type AuthDeps,
   baseUrlFrom,
@@ -86,6 +87,7 @@ import {
   isEmailWebhookPath,
   MAIL_DAILY_CAP_DEFAULT,
 } from "../web/email-intake.ts";
+import { atTheEdge } from "../web/edge.ts";
 import { loadPwaAssets, servePwaAsset } from "../web/pwa.ts";
 import {
   handleAdminReportsApi,
@@ -516,7 +518,7 @@ if (import.meta.main) {
   });
   log.info("cron registered", { schedule: CRON_SCHEDULE, notifier: kind });
   // Web intake: pasted mail text / screenshot images through the parse chain.
-  const parseDeps: ParseApiDeps = {
+  const parseDeps: Omit<ParseApiDeps, "allowed"> = {
     parsers,
     chainConfig,
     clock,
@@ -554,7 +556,7 @@ if (import.meta.main) {
     domain: env.get("PLANCEL_INBOUND_DOMAIN") ?? null,
   });
 
-  Deno.serve({ port: Number(env.get("PORT") ?? "8000") }, async (req, info) => {
+  const handler = atTheEdge(async (req, info) => {
     const url = new URL(req.url);
     // A view-only session is checked once, here, before any route can see it.
     const refused = await viewOnlyGate(req, authDeps);
@@ -576,7 +578,12 @@ if (import.meta.main) {
       // Login-gated: parsing burns LLM quota, so anonymous callers get 401.
       const who = await resolveIdentity(req, authDeps);
       if (who.ledger === null) return new Response(`{"error":"login required"}`, { status: 401 });
-      return await handleParseApi(req, parseDeps);
+      const person = who.user?.id ?? who.ledger;
+      return await handleParseApi(req, {
+        ...parseDeps,
+        allowed: () =>
+          underDailyCap(store.kv, ["parse_rate", person], PARSE_DAILY_CAP, webIds.nowIso()),
+      });
     }
     if (isBeaconPath(url.pathname)) {
       // Deliberately before every login gate: the page this reports on died
@@ -639,4 +646,5 @@ if (import.meta.main) {
     }
     return new Response("not found", { status: 404 });
   });
+  Deno.serve({ port: Number(env.get("PORT") ?? "8000") }, handler);
 }

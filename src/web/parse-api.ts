@@ -29,6 +29,7 @@ import {
   runParseChain,
 } from "../parse/mod.ts";
 import type { ParseInput, Parser, ParserChainConfig } from "../parse/mod.ts";
+import { readCappedBody, refuseTooLarge } from "./limits.ts";
 import { fromCoreStages } from "./policy.ts";
 
 export interface ParseApiDeps {
@@ -38,9 +39,20 @@ export interface ParseApiDeps {
   ids: { ulid(): string; nowIso(): string };
   /** Persists the ParseJob for the replay corpus (best-effort). */
   saveJob: (job: ParseJob) => Promise<void>;
+  /** Counts one reading against this person's day; false once it is spent. */
+  allowed: () => Promise<boolean>;
   /** Injectable log sink for tests; defaults to stdout. */
   logWrite?: (line: string) => void;
 }
+
+/**
+ * Readings per person per day (JST), as many as LINE and forwarded mail get:
+ * each one spends the free LLM quota everybody shares.
+ */
+export const PARSE_DAILY_CAP = 50;
+
+/** A photo as a data URL: the page shrinks one to 1,600 px, and one it cannot shrink comes as taken. */
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
 
 const parseReqSchema = z.object({
   type: z.enum(["text", "image"]).default("text"),
@@ -53,9 +65,9 @@ const json = (body: unknown, status = 200) =>
     headers: { "content-type": "application/json; charset=utf-8" },
   });
 
-async function readJson(req: Request): Promise<unknown> {
+function readJson(body: string): unknown {
   try {
-    return await req.json();
+    return JSON.parse(body);
   } catch {
     return null;
   }
@@ -67,8 +79,17 @@ export async function handleParseApi(req: Request, deps: ParseApiDeps): Promise<
   if (!token) return json({ error: "missing x-plancel-token" }, 400);
   if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
 
-  const parsed = parseReqSchema.safeParse(await readJson(req));
+  const { body, tooLarge } = await readCappedBody(req, MAX_BODY_BYTES);
+  if (tooLarge) return refuseTooLarge();
+  const parsed = parseReqSchema.safeParse(readJson(body));
   if (!parsed.success) return json({ error: "invalid", issues: parsed.error.issues }, 400);
+  if (!await deps.allowed()) {
+    return json({
+      error: "rate limited",
+      message:
+        `読み取れるのは1日${PARSE_DAILY_CAP}件までです。続きは明日また試すか、手動で追加してください。`,
+    }, 429);
+  }
 
   const input: ParseInput = {
     type: parsed.data.type,

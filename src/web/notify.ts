@@ -30,6 +30,7 @@
  */
 import { logger } from "../lib/log.ts";
 import { toInstantOrNull } from "./instant.ts";
+import { mayPushExtra } from "./limits.ts";
 import { freeDeadlineMs, maxLossYen } from "./policy.ts";
 import { listSharedReservations } from "./sharing.ts";
 import { listReservations, setSuggestion, type WebReservation, type WebStatus } from "./store.ts";
@@ -385,6 +386,7 @@ export async function sweepNotices(deps: NotifyDeps): Promise<number> {
   const date = tokyoDate(deps.nowMs);
   let emailsToday = await readEmailCount(deps.kv, date);
   let sent = 0;
+  const nowIso = Temporal.Instant.fromEpochMilliseconds(deps.nowMs).toString();
   for (const user of await listUsers(deps.kv)) {
     try {
       const pending: { key: Deno.KvKey; text: string }[] = [];
@@ -399,6 +401,8 @@ export async function sweepNotices(deps: NotifyDeps): Promise<number> {
         log.warn("daily email cap reached; deferring notices", { userId: user.id, date, cap });
         continue;
       }
+      // Past it they stay queued and go out together tomorrow.
+      if (viaLine && !await mayPushExtra(deps.kv, user.id, nowIso)) continue;
       const title = "plancel: 共有している予約が変わりました";
       const body = [title, ...pending.map((p) => `・${p.text}`), "", deps.baseUrl].join("\n");
       try {
@@ -456,6 +460,8 @@ export async function sweepSuggestionNotifications(deps: NotifyDeps): Promise<nu
         log.warn("daily email cap reached; deferring proposals", { userId: user.id, date, cap });
         continue;
       }
+      // Past it they stay queued and go out together tomorrow.
+      if (viaLine && !await mayPushExtra(deps.kv, user.id, nowIso)) continue;
       const lines = pending.map((r) => {
         const s = r.suggestion!;
         const day = shortDay(r.startsAt);
