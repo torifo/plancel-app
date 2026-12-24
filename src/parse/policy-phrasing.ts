@@ -24,7 +24,7 @@
  * overrides the deadline the ledger shows.
  */
 const FEE_FROM_BOUNDARY =
-  /(?:(\d+)\s*(日|時間)前|(前日|当日))\s*(?:から|より|以降)[^。\n]{0,12}?(?:\d+\s*[%％]|\d+\s*円|全額|有料)(?!\s*(?:オフ|OFF|off|割引|引き|還元|還付|返金))/g;
+  /(?:(?<!\d)(\d+)\s*(日|時間)前|(前日|当日))\s*(?:から|より|以降)[^。\n]{0,12}?(?:\d+\s*[%％]|\d+\s*円|全額|有料)(?!\s*(?:オフ|OFF|off|割引|引き|還元|還付|返金))/g;
 
 /** A stated free deadline — 「7日前まで無料」「前日までキャンセル無料」「10日前まで無償」. */
 const FREE_DEADLINE_STATED =

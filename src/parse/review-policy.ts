@@ -15,7 +15,7 @@ const CHECK_OUT = /チェック\s*アウト|check[ -]?out/i;
 const LOCATION_SIGNAL =
   /〒\s*\d{3}-?\d{4}|(?:東京都|北海道|(?:京都|大阪)府|.{2,3}県).{0,24}(?:市|区|町|村)|(?:住所|所在地|会場|アクセス)\s*[:：]/;
 const CANCELLATION_SIGNAL = /キャンセル|取消|解約/;
-const POLICY_DETAIL = /無料|無償|\d+\s*[%％]|\d[\d,]*\s*円|全額|有料|日前|前日|当日/;
+const POLICY_DETAIL = /無料|無償|\d\s*[%％]|\d,*\s*円|全額|有料|日前|前日|当日/;
 
 function distinctCalendarDates(text: string): number {
   return new Set(

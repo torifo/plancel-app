@@ -103,3 +103,10 @@ Deno.test("statesFeeFromBoundary mirrors impliedFreeBoundaryHours", () => {
   assert(statesFeeFromBoundary("キャンセルは当日以降100%"));
   assertFalse(statesFeeFromBoundary("キャンセル規定: 7日前まで無料、当日100%"));
 });
+
+Deno.test("impliedFreeBoundaryHours: a long run of digits is read in one pass", () => {
+  const started = performance.now();
+  assertEquals(impliedFreeBoundaryHours(`キャンセル${"1".repeat(200_000)}`), null);
+  const took = performance.now() - started;
+  assertEquals(took < 1000, true, `${Math.round(took)}ms`);
+});

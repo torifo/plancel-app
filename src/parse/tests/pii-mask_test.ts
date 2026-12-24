@@ -50,3 +50,15 @@ Deno.test("maskPii leaves text without PII untouched", () => {
   assertEquals(masked, "土曜19時に○○を仮予約、前日まで無料");
   assertEquals(found, []);
 });
+
+Deno.test("maskPii: a long unbroken run of letters or digits is read in one pass", () => {
+  for (const run of ["a", "0", "a@", "a.", "-1"]) {
+    const started = performance.now();
+    maskPii(run.repeat(200_000));
+    const took = performance.now() - started;
+    assertEquals(took < 1000, true, `${run}: ${Math.round(took)}ms`);
+  }
+  // An address inside such a run is still masked.
+  const { masked } = maskPii(`${"あ".repeat(1000)}${"x".repeat(64)}@example.com 様`);
+  assertEquals(masked, `${"あ".repeat(1000)}[MASKED_EMAIL_1] 様`);
+});

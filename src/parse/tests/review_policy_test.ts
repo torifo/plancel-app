@@ -104,3 +104,11 @@ Deno.test("date_not_in_text: without a clock the check is simply not made", () =
   );
   assertEquals(reasons.includes("date_not_in_text"), false);
 });
+
+Deno.test("parserReviewReasons: a long run of digits is read in one pass", () => {
+  const started = performance.now();
+  const output = { service_name: "宿", starts_at: "2026-08-20T06:00:00Z" };
+  parserReviewReasons(input(`キャンセル${"1".repeat(200_000)}`), output, VALID, clock);
+  const took = performance.now() - started;
+  assertEquals(took < 1000, true, `${Math.round(took)}ms`);
+});

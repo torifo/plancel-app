@@ -24,7 +24,8 @@ export interface PiiMaskResult {
 const PHONE_RE =
   /(?:\+81[-\s]?\d{1,4}[-\s]?\d{1,4}[-\s]?\d{3,4})|(?:0\d{1,4}-\d{1,4}-\d{3,4})|(?:0\d{9,10})/g;
 
-const EMAIL_RE = /[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9.-]+/g;
+// Both runs are bounded: unbounded, a long run of letters is reread from every position in it.
+const EMAIL_RE = /[a-zA-Z0-9_.+-]{1,128}@[a-zA-Z0-9-]{1,128}\.[a-zA-Z0-9.-]+/g;
 
 /**
  * Masks phone numbers and email addresses in `text`, replacing each match
