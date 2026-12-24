@@ -47,7 +47,11 @@ async function list(kv: Deno.Kv, ids: Ids, user: WebUser) {
   return body as {
     reservations: { id: string; service: string; shared?: { role: string } }[];
     trips: { name: string; people: number | null }[];
-    tripShares: { name: string; myRole: string; people: { label: string; role: string }[] }[];
+    tripShares: {
+      name: string;
+      myRole: string;
+      people: { label: string; role: string; accepted: boolean }[];
+    }[];
   };
 }
 
@@ -64,7 +68,11 @@ async function family(kv: Deno.Kv, ids: Ids) {
   return { owner, member };
 }
 
-Deno.test("trip share: the whole trip reaches the member, and theirs reaches the owner", async () => {
+/** The invitee presses 「自分の予約も見せる」. */
+const accept = (kv: Deno.Kv, ids: Ids, user: WebUser, path = TRIP_PATH) =>
+  call(kv, ids, user, "POST", `${path}/members/me`);
+
+Deno.test("trip share: the whole trip reaches the invitee; theirs reaches the owner only once they agree", async () => {
   await withKv(async (kv) => {
     const ids = makeAuthIds();
     const { owner, member } = await family(kv, ids);
@@ -73,17 +81,71 @@ Deno.test("trip share: the whole trip reaches the member, and theirs reaches the
       role: "editor",
     });
     assertEquals(res.status, 200);
-    assertEquals((await res.json()).shared, 3);
+    assertEquals((await res.json()).shared, 2); // the owner's two; nothing of the invitee's
 
     const m = await list(kv, ids, member);
     assertEquals(names(m.reservations, true), ["JAL665", "おにやまホテル"]);
     assertEquals(m.reservations.find((r) => r.service === "JAL665")?.shared?.role, "editor");
     assertEquals(m.tripShares.map((t) => [t.name, t.myRole]), [[TRIP, "editor"]]);
 
+    // Neither what they already had under that name, nor what they add or move there later.
+    await add(kv, ids, member, "空港バス", TRIP);
+    const loose = await add(kv, ids, member, "地獄蒸し", null);
+    await call(kv, ids, member, "PATCH", `/api/reservations/${loose}`, { trip: TRIP });
+    await call(kv, ids, owner, "POST", `${TRIP_PATH}/members`, { q: "m@x.jp" }); // asked again
+    const before = await list(kv, ids, owner);
+    assertEquals(names(before.reservations, true), []);
+    assertEquals(before.tripShares[0]?.people.map((p) => p.accepted), [true, false]);
+
+    const agreed = await accept(kv, ids, member);
+    assertEquals(agreed.status, 200);
+    assertEquals((await agreed.json()).shared, 3);
     const o = await list(kv, ids, owner);
-    assertEquals(names(o.reservations, true), ["ホテル白菊"]);
+    assertEquals(names(o.reservations, true), ["ホテル白菊", "地獄蒸し", "空港バス"]);
     assertEquals(o.tripShares[0]?.myRole, "owner");
-    assertEquals(o.tripShares[0]?.people.map((p) => p.role), ["owner", "editor"]);
+    assertEquals(o.tripShares[0]?.people.map((p) => [p.role, p.accepted]), [
+      ["owner", true],
+      ["editor", true],
+    ]);
+  });
+});
+
+Deno.test("trip share: only someone invited can agree, and being invited again asks again", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const { owner, member } = await family(kv, ids);
+    const stranger = await getOrCreateUserByEmail(kv, "x@x.jp", ids);
+    await call(kv, ids, owner, "POST", `${TRIP_PATH}/members`, { q: "m@x.jp" });
+    assertEquals((await accept(kv, ids, stranger)).status, 404);
+    assertEquals((await accept(kv, ids, owner)).status, 404); // the owner was not invited
+
+    await accept(kv, ids, member);
+    await call(kv, ids, owner, "DELETE", `${TRIP_PATH}/members/${member.id}`);
+    assertEquals((await accept(kv, ids, member)).status, 404); // no longer in it
+    await call(kv, ids, owner, "POST", `${TRIP_PATH}/members`, { q: "m@x.jp" });
+    assertEquals(names((await list(kv, ids, owner)).reservations, true), []);
+  });
+});
+
+Deno.test("trip share: someone in a trip since before agreeing was asked keeps showing theirs", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const { owner, member } = await family(kv, ids);
+    await call(kv, ids, owner, "POST", `${TRIP_PATH}/members`, { q: "m@x.jp" });
+    // The record as it was written then: no `accepted`.
+    for await (
+      const e of kv.list<{ members: { accepted?: boolean }[] }>({ prefix: ["trip_share"] })
+    ) {
+      await kv.set(e.key, {
+        ...e.value,
+        members: e.value.members.map(({ accepted: _, ...m }) => m),
+      });
+    }
+    await add(kv, ids, member, "空港バス", TRIP);
+    assertEquals(names((await list(kv, ids, owner)).reservations, true), [
+      "ホテル白菊",
+      "空港バス",
+    ]);
   });
 });
 
@@ -92,6 +154,7 @@ Deno.test("trip share: later additions by either side are shared too", async () 
     const ids = makeAuthIds();
     const { owner, member } = await family(kv, ids);
     await call(kv, ids, owner, "POST", `${TRIP_PATH}/members`, { q: "m@x.jp" });
+    await accept(kv, ids, member);
     await add(kv, ids, owner, "JAL378", TRIP);
     const bus = await add(kv, ids, member, "空港バス", null);
     // Putting an existing reservation into the trip shares it as well.
@@ -157,6 +220,7 @@ Deno.test("trip share: removing, leaving and re-grading undo exactly the trip's 
     const ids = makeAuthIds();
     const { owner, member } = await family(kv, ids);
     await call(kv, ids, owner, "POST", `${TRIP_PATH}/members`, { q: "m@x.jp", role: "editor" });
+    await accept(kv, ids, member);
 
     const regrade = await call(kv, ids, owner, "PATCH", `${TRIP_PATH}/members/${member.id}`, {
       role: "viewer",
@@ -178,6 +242,85 @@ Deno.test("trip share: removing, leaving and re-grading undo exactly the trip's 
     const remove = await call(kv, ids, owner, "DELETE", `${TRIP_PATH}/members/${member.id}`);
     assertEquals(remove.status, 200);
     assertEquals(names((await list(kv, ids, member)).reservations, true), []);
+  });
+});
+
+Deno.test("trip share: whoever is taken out loses what the trip showed them, renamed since or not", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const { owner, member } = await family(kv, ids);
+    const id = async (user: WebUser, service: string) =>
+      (await list(kv, ids, user)).reservations.find((r) => r.service === service)!.id;
+    const byHand = await id(owner, "白馬の宿");
+    await call(kv, ids, owner, "POST", `/api/reservations/${byHand}/members`, { q: "m@x.jp" });
+    await call(kv, ids, owner, "POST", `${TRIP_PATH}/members`, { q: "m@x.jp" });
+    await accept(kv, ids, member);
+
+    const patch = async (user: WebUser, service: string, trip: string | null) =>
+      await call(kv, ids, user, "PATCH", `/api/reservations/${await id(user, service)}`, { trip });
+    await patch(owner, "JAL665", "別府と由布院");
+    await patch(member, "ホテル白菊", null);
+    // A copy folded into another entry takes its people along, and the mark with them.
+    const kept = await add(kv, ids, owner, "おにやまホテル 別館", null);
+    await call(kv, ids, owner, "POST", `/api/reservations/${kept}/merge`, {
+      from: await id(owner, "おにやまホテル"),
+    });
+    await patch(owner, "おにやまホテル 別館", null);
+    assertEquals(names((await list(kv, ids, member)).reservations, true), [
+      "JAL665",
+      "おにやまホテル 別館",
+      "白馬の宿",
+    ]);
+
+    await call(kv, ids, owner, "DELETE", `${TRIP_PATH}/members/${member.id}`);
+    assertEquals(names((await list(kv, ids, member)).reservations, true), ["白馬の宿"]);
+    assertEquals(names((await list(kv, ids, owner)).reservations, true), []);
+  });
+});
+
+Deno.test("trip share: shares made before they were marked are found after a rename too", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const { owner, member } = await family(kv, ids);
+    await call(kv, ids, owner, "POST", `${TRIP_PATH}/members`, { q: "m@x.jp" });
+    for (const prefix of [["resv_members"], ["shared_in"]]) {
+      for await (const e of kv.list<{ trip?: string }>({ prefix })) {
+        const { trip: _, ...row } = e.value;
+        await kv.set(e.key, row);
+      }
+    }
+    const flight = (await list(kv, ids, owner)).reservations.find((r) => r.service === "JAL665")!;
+    await call(kv, ids, owner, "PATCH", `/api/reservations/${flight.id}`, { trip: "別府と由布院" });
+    await call(kv, ids, owner, "DELETE", `${TRIP_PATH}/members/${member.id}`);
+    assertEquals(names((await list(kv, ids, member)).reservations, true), []);
+  });
+});
+
+Deno.test("trip share: one taken back by hand stays hidden when it leaves the trip", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const { owner, member } = await family(kv, ids);
+    await call(kv, ids, owner, "POST", `${TRIP_PATH}/members`, { q: "m@x.jp" });
+    const flight = (await list(kv, ids, owner)).reservations.find((r) => r.service === "JAL665")!;
+    const path = `/api/reservations/${flight.id}`;
+    await call(kv, ids, owner, "DELETE", `${path}/members/${member.id}`);
+    await call(kv, ids, owner, "PATCH", path, { trip: null });
+    assertEquals(names((await list(kv, ids, member)).reservations, true), ["おにやまホテル"]);
+  });
+});
+
+Deno.test("trip share: moved into another trip shared with the same person, it stays with that one", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const { owner, member } = await family(kv, ids);
+    await add(kv, ids, owner, "初詣の宿", "正月");
+    for (const path of [TRIP_PATH, `/api/trips/${encodeURIComponent("正月")}`]) {
+      await call(kv, ids, owner, "POST", `${path}/members`, { q: "m@x.jp" });
+    }
+    const flight = (await list(kv, ids, owner)).reservations.find((r) => r.service === "JAL665")!;
+    await call(kv, ids, owner, "PATCH", `/api/reservations/${flight.id}`, { trip: "正月" });
+    await call(kv, ids, owner, "DELETE", `${TRIP_PATH}/members/${member.id}`);
+    assertEquals(names((await list(kv, ids, member)).reservations, true), ["JAL665", "初詣の宿"]);
   });
 });
 

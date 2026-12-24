@@ -3878,7 +3878,7 @@
             <div class="sec-h">ログイン方法</div>
             <label for="p_alt">別のログイン用メールアドレス（iCloud など・任意）</label>
             <input id="p_alt" type="email" placeholder="you@icloud.com">
-            <div class="hint" style="margin:4px 0 0">直したら、上の「プロフィールを保存」を押してください。</div>
+            <div class="hint" style="margin:4px 0 0">直したら、上の「プロフィールを保存」を押してください。そのアドレスに確認メールが届き、リンクを開くとログインに使えるようになります。</div>
             <label for="p_pw" style="margin-top:16px">パスワード（設定するとメールアドレスでもログインできます）</label>
             <input id="p_pw" type="password" placeholder="8文字以上" autocomplete="new-password">
             <input id="p_pw2" type="password" aria-label="パスワード（確認）" placeholder="確認のためもう一度" autocomplete="new-password" style="margin-top:6px">
@@ -4094,7 +4094,7 @@
           <details class="help-acc">
             <summary><span class="help-acc-t">家族との共有と、編集の権限</span><span class="i-chev" aria-hidden="true"></span></summary>
             <div class="help-acc-body">
-              <p class="help-p">家族旅行は、旅行の見出しの<b>「共有」</b>から相手を追加すると、<b>その旅行の予約が全部</b>相手の台帳にも並びます。あとから足す予約も自動で共有され、相手が同じ旅行名で足した予約もこちらに並びます。旅行の人数もそろいます。</p>
+              <p class="help-p">家族旅行は、旅行の見出しの<b>「共有」</b>から相手を追加すると、<b>その旅行の予約が全部</b>相手の台帳にも並びます。あとから足す予約も自動で共有されます。相手がこの旅行名で入れた予約は、相手が旅行の見出しの<b>「共有中」</b>から<b>「自分の予約も見せる」</b>を押すと、こちらにも並びます。旅行の人数もそろいます。</p>
               <p class="help-p">「どれか1つ」の囲みや比べる画面の<b>「＋候補を足す」</b>から、その囲みに候補を足せます（種類・候補グループ名・旅行・日付が入った状態で開きます）。家族が足した候補も同じ囲みに並びます。</p>
               <p class="help-p">「今日やること」の右上の<b>×</b>から、どうするかを選べます（もう予約した・いらなくなった・あとで・出さない など）。理由は任意で残せます。外したものは下の「外しているやること」に並び、「戻す」で戻せます。あとで・出さないは自分の画面だけです。</p>
               <p class="help-p">共有された予約も「今日やること」に並びます（「〜さんの予約」と付きます）。開いた行の<b>「記録」</b>に、誰がいつ予約した・いらなくなった（理由）・「キャンセルでどう？」と聞いたかが残ります。持ち主が共有していた予約を削除すると、履歴の「削除された共有の予約」に、誰が・いつ・理由が60日残ります。iPhone のホーム画面のアプリでは、家族がほかのスマホで変えると上に<b>「最新にする」</b>が出ます。</p>
@@ -6314,7 +6314,11 @@
           ? ""
           : `<button class="rowbtn" data-trip-share="${esc(t)}">${ts ? "共有中" : "共有"}</button>`;
         const others = ts ? ts.people.filter((p) => !p.me).map((p) => `${esc(p.label)}さん`) : [];
-        const shareNote = others.length ? `<div class="trip-shared">共有: ${others.join("・")}</div>` : "";
+        // 招待された人の予約は、本人が「自分の予約も見せる」を押すまでほかの人に見えない。
+        const hiding = ts && ts.people.some((p) => p.me && p.accepted === false) && rows.some((r) => !r.shared);
+        const shareNote = others.length
+          ? `<div class="trip-shared">共有: ${others.join("・")}${hiding ? "（自分の予約はまだ見せていません）" : ""}</div>`
+          : "";
         const canAdd = !viewingDemo && !(ME && ME.viewOnly);
         const bookList = toBook.length || canAdd
           ? `<div class="trip-tobook">${
@@ -8127,10 +8131,13 @@
     function renderTripShare() {
       const ts = tripShareOf(tripShareName);
       const mine = !ts || ts.myRole === "owner";
+      const hiding = !mine && ts.people.some((p) => p.me && p.accepted === false);
       q("#ts_invite").style.display = mine ? "" : "none";
       q("#ts_lead").textContent = mine
-        ? "この旅行の予約を全部、相手の台帳にも並べます。あとから足す予約も自動で共有され、相手が同じ旅行名で足した予約もこちらに並びます。旅行の人数もそろいます。"
-        : `${ts.ownerLabel}さんが共有している旅行です。相手を足したり外したりできるのは${ts.ownerLabel}さんだけです。`;
+        ? "この旅行の予約を全部、相手の台帳にも並べます。あとから足す予約も自動で共有されます。相手がこの旅行名で入れた予約は、相手が「自分の予約も見せる」を押すと、こちらにも並びます。旅行の人数もそろいます。"
+        : `${ts.ownerLabel}さんが共有している旅行です。相手を足したり外したりできるのは${ts.ownerLabel}さんだけです。${
+          hiding ? "この旅行名で入れた自分の予約は、まだほかの人に見えていません。" : ""
+        }`;
       const el = q("#ts_people");
       if (!ts) {
         el.innerHTML = `<div class="hint" style="padding:6px 0">まだ共有していません。</div>`;
@@ -8138,14 +8145,15 @@
       }
       el.innerHTML = ts.people.map((p) => {
         const tag = p.role === "owner" ? "共有した人" : roleLabel(p.role);
+        const note = [p.me ? "自分" : "", p.accepted === false ? "予約はまだ見せていません" : ""].filter(Boolean).join("・");
         const acts = mine && p.role !== "owner"
           ? `<button class="rowbtn" data-ts-grade="${p.userId}" data-next="${p.role === "editor" ? "viewer" : "editor"}">${
             p.role === "editor" ? "見るだけにする" : "編集できるようにする"
           }</button><button class="rowbtn danger" data-ts-remove="${p.userId}">外す</button>`
           : !mine && p.me
-          ? `<button class="rowbtn danger" data-ts-leave="1">共有から抜ける</button>`
+          ? `${hiding ? `<button class="rowbtn confirm" data-ts-accept="1">自分の予約も見せる</button>` : ""}<button class="rowbtn danger" data-ts-leave="1">共有から抜ける</button>`
           : "";
-        return `<div class="inv-row"><span>${esc(p.label)}${p.me ? "（自分）" : ""}</span><span class="inv-acts"><span class="role-badge${
+        return `<div class="inv-row"><span>${esc(p.label)}${note ? `（${note}）` : ""}</span><span class="inv-acts"><span class="role-badge${
           p.role === "editor" ? " editor" : ""
         }">${tag}</span>${acts}</span></div>`;
       }).join("");
@@ -8158,6 +8166,12 @@
         b.onclick = () => {
           if (!confirm("この旅行の共有から外します。お互いの台帳から、この旅行の予約が消えます（予約自体は残ります）。")) return;
           tripShareCall("DELETE", b.dataset.tsRemove, undefined, () => "外しました。");
+        }
+      );
+      el.querySelectorAll("[data-ts-accept]").forEach((b) =>
+        b.onclick = () => {
+          if (!confirm(`この旅行名で入れた自分の予約を、共有している人の台帳にも並べます（これから足す予約も）。${ts.ownerLabel}さんは、日時や金額などの直しもできます。よろしいですか？`)) return;
+          tripShareCall("POST", "me", undefined, () => "自分の予約も見せるようにしました。");
         }
       );
       el.querySelectorAll("[data-ts-leave]").forEach((b) =>
@@ -9503,7 +9517,8 @@
       }
       credCall("/auth/register", { email, password }, {
         email_taken: "そのアドレスのアカウントは既にあります。「ログイン」してください。",
-        capacity: "現在、新規アカウントの受付を停止しています（定員）。",
+        capacity: "メールアドレスでの新しい登録は、いま受け付けていません（定員）。Google でのログインなら、登録できることがあります。",
+        429: "試行回数の上限です。15分ほど待ってください。",
       });
     };
     q("#logoutBtn").onclick = async () => {
@@ -9820,7 +9835,7 @@
           ? "Google アカウントの再接続が必要です。"
           : (ME.emailVerified
             ? "Google 未連携。連携すると Google でもログインできます。"
-            : "Google 未連携（このアカウントはメール登録のみ）。連携するとアカウントの本人確認も完了します。"));
+            : "Google 未連携（このアカウントはメール登録のみ）。登録したメールアドレスの Google と連携すると、本人確認も完了します。"));
       mailNote("");
       renderMailFeature();
       loadTemplates();
@@ -9859,14 +9874,18 @@
         return;
       }
       if (res.ok) {
+        const saved = "保存しました。" +
+          ((await res.json().catch(() => ({}))).altEmailPending
+            ? "別のログイン用メールアドレスには確認メールを送りました。plancel にログインしているブラウザーでメールのリンクを開くと、ログインに使えるようになります。"
+            : "");
         try {
           const me = await (await fetch("/auth/me")).json();
           ME = me;
         } catch (e) {
-          alert("保存しました。");
+          alert(saved);
           return;
         }
-        alert("保存しました。");
+        alert(saved);
         closeAll();
         render();
         return;
@@ -9878,7 +9897,11 @@
           ? "そのユーザーIDは使えません。別の ID にしてください。"
           : (err === "email_taken"
             ? "そのメールアドレスは別のアカウントで使われています。"
-            : "保存できませんでした。入力形式を確認してください（IDは半角英小文字のみ6〜20文字）。")));
+            : (err === "email login not configured"
+              ? "いまは確認メールを送れないため、別のログイン用メールアドレスは追加できません。"
+              : (err === "rate limited"
+                ? API_ERRORS[err]
+                : "保存できませんでした。入力形式を確認してください（IDは半角英小文字のみ6〜20文字）。")))));
     };
     // 期限のお知らせ: 何日前に知らせるか・共有された予約も受け取るか（2026-11-12）。
     q("#notifySave").onclick = async () => {
@@ -10891,14 +10914,19 @@
 
     // boot: session check -> (adopt legacy token once) -> app, else login
     const AUTH_ERRORS = {
-      link_expired: "ログインリンクの有効期限が切れています。もう一度送信してください。",
+      link_expired: "リンクの有効期限が切れています。もう一度送信してください。",
       state_expired: "ログインの有効期限が切れました。もう一度お試しください。",
       exchange_failed: "Google ログインに失敗しました。もう一度お試しください。",
       access_denied: "Google ログインがキャンセルされました。",
+      rate_limited: "短い間に続けて試されました。15分ほど待ってから、もう一度お試しください。",
       capacity: "現在、新規アカウントの受付を停止しています（定員に達しました）。管理者にお問い合わせください。",
       email_taken: "そのメールアドレスのアカウントが既にあります。メールアドレス＋パスワードでログインし、マイページから Google を紐付けてください。",
       google_taken: "その Google アカウントは別のアカウントに紐付いています。",
       view_link: "この閲覧用リンクは使用済みか、期限が切れています。もう一度リンクを出してください。",
+      // ここから下はメールのリンクから戻ったときの知らせで、失敗とは限らない。
+      account_claimed: "メールアドレスの確認ができました。予約はそのまま残っています。前に決めたパスワードと、Google・LINE・Claude（PC）・カレンダーの連携は、安全のため外しました。使うものは、マイページと「連携と通知」で設定し直してください。共有している相手に、心当たりのない人がいないかも確かめてください。",
+      alt_email_added: "別のログイン用メールアドレスを追加しました。次から、このメールアドレスでもログインできます。",
+      alt_email_browser: "このリンクは、plancel にログインしているブラウザーで開いてください。ログインしたあとでもう一度開くと、追加できます。",
     };
     async function boot() {
       // canary の公開先（ブランチ canary）では、本番の写しだと最初に言う。

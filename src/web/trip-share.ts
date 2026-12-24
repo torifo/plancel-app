@@ -2,6 +2,7 @@
  * 旅行の共有: every reservation any participant has under the trip name is shared
  * with every other participant through the per-reservation shares (sharing.ts),
  * so a family member sees the whole trip, not only what was shared one by one.
+ * An invitee's own join in only once they agree (`accepted`): a trip name can be guessed.
  *   ["trip_share", ownerUserId, fold]               → TripGroup
  *   ["trip_member", memberUserId, ownerUserId, fold] → { name, role, addedAt }
  */
@@ -10,7 +11,8 @@ import { listReservations, type WebIds } from "./store.ts";
 import {
   addMember,
   displayLabel,
-  isMember,
+  getMembership,
+  listSharedIn,
   type MemberRole,
   memberRoleSchema,
   removeMember,
@@ -26,6 +28,8 @@ const tripMemberSchema = z.object({
   userId: z.string(),
   role: memberRoleSchema,
   addedAt: z.string(),
+  /** Members from before this was asked were already showing theirs. */
+  accepted: z.boolean().default(true),
 });
 const tripGroupSchema = z.object({
   /** The trip name as the owner wrote it. */
@@ -90,10 +94,12 @@ export async function findTripShare(
 }
 
 /** Everyone in it, with the role the others' reservations reach them with. */
-function participants(s: TripShare): { userId: string; role: MemberRole }[] {
+function participants(
+  s: TripShare,
+): { userId: string; role: MemberRole; accepted: boolean }[] {
   return [
-    { userId: s.ownerUserId, role: "editor" },
-    ...s.group.members.map((m) => ({ userId: m.userId, role: m.role })),
+    { userId: s.ownerUserId, role: "editor", accepted: true },
+    ...s.group.members.map(({ userId, role, accepted }) => ({ userId, role, accepted })),
   ];
 }
 
@@ -105,17 +111,24 @@ async function tripReservations(kv: Deno.Kv, s: TripShare, userId: string) {
     .filter((r) => r.trip !== null && foldTrip(r.trip) === s.fold);
 }
 
-/** Adds only the missing shares (an existing one keeps its role), so it is safe to rerun. */
-export async function syncTripShare(kv: Deno.Kv, s: TripShare, ids: WebIds): Promise<number> {
+/** Adds only the missing shares (an existing one keeps its role), so it is safe to rerun; without `add`, only marks them the trip's. */
+export async function syncTripShare(
+  kv: Deno.Kv,
+  s: TripShare,
+  ids: WebIds,
+  add = true,
+): Promise<number> {
   const people = participants(s);
   let added = 0;
   for (const p of people) {
+    if (!p.accepted) continue;
     for (const r of await tripReservations(kv, s, p.userId)) {
       for (const q of people) {
         if (q.userId === p.userId) continue;
-        if (await isMember(kv, p.userId, r.id, q.userId)) continue;
-        await addMember(kv, p.userId, r.id, q.userId, ids, q.role);
-        added++;
+        const cur = await getMembership(kv, p.userId, r.id, q.userId);
+        if (cur === null ? !add : cur.trip === s.fold) continue;
+        await addMember(kv, p.userId, r.id, q.userId, ids, cur?.role ?? q.role, s.fold);
+        if (cur === null) added++;
       }
     }
   }
@@ -128,10 +141,11 @@ export async function shareIfInTrip(
   user: WebUser,
   trip: string | null,
   ids: WebIds,
+  add = true,
 ): Promise<void> {
   if (trip === null || trip.trim() === "") return;
   const s = await findTripShare(kv, user.id, trip);
-  if (s !== null) await syncTripShare(kv, s, ids);
+  if (s !== null) await syncTripShare(kv, s, ids, add);
 }
 
 export type InviteOutcome =
@@ -174,6 +188,7 @@ export async function inviteToTrip(
       userId: target.id,
       role,
       addedAt: ids.nowIso(),
+      accepted: false,
     }];
     if (await writeGroup(kv, owner.id, fold, g, e)) group = g;
   }
@@ -186,6 +201,27 @@ export async function inviteToTrip(
     await setTripPeople(kv, target.ledgerId, meta.name, meta.people, ids.nowIso());
   }
   return { kind: "added", share, shared };
+}
+
+/** An invitee agrees to show the others their own reservations of the trip, later ones too; null when not in it. */
+export async function acceptTrip(
+  kv: Deno.Kv,
+  s: TripShare,
+  userId: string,
+  ids: WebIds,
+): Promise<{ share: TripShare; shared: number } | null> {
+  // Written over the version it was read from: the owner may be taking them out at this moment.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const e = await kv.get([GROUP, s.ownerUserId, s.fold]);
+    const group = tripGroupSchema.safeParse(e.value).data;
+    const mine = group?.members.find((m) => m.userId === userId);
+    if (group === undefined || mine === undefined) return null;
+    mine.accepted = true;
+    if (!(await writeGroup(kv, s.ownerUserId, s.fold, group, e))) continue;
+    const share = { ...s, group };
+    return { share, shared: await syncTripShare(kv, share, ids) };
+  }
+  throw new Error("trip share kept changing; try again");
 }
 
 /**
@@ -205,6 +241,17 @@ export async function removeFromTrip(
   for (const p of rest) {
     for (const r of await tripReservations(kv, s, p.userId)) {
       await removeMember(kv, p.userId, r.id, memberUserId);
+    }
+    // Again by the mark: what was renamed since it was shared is not under the trip's name any more.
+    for (const x of await listSharedIn(kv, p.userId)) {
+      if (x.ownerUserId === memberUserId && x.trip === s.fold) {
+        await removeMember(kv, memberUserId, x.resvId, p.userId);
+      }
+    }
+  }
+  for (const x of await listSharedIn(kv, memberUserId)) {
+    if (x.trip === s.fold && rest.some((p) => p.userId === x.ownerUserId)) {
+      await removeMember(kv, x.ownerUserId, x.resvId, memberUserId);
     }
   }
   await kv.delete([MEMBER, memberUserId, s.ownerUserId, s.fold]);
@@ -269,6 +316,8 @@ export interface TripPersonView {
   /** "owner" for whoever shared the trip. */
   role: MemberRole | "owner";
   me: boolean;
+  /** False while an invitee has not agreed to show their own reservations. */
+  accepted: boolean;
 }
 export interface TripShareView {
   name: string;
@@ -296,6 +345,7 @@ export async function tripShareView(
       label: displayLabel(u),
       role: isOwner ? "owner" : p.role,
       me: u.id === viewerId,
+      accepted: p.accepted,
     });
   }
   const mine = s.group.members.find((m) => m.userId === viewerId);

@@ -29,12 +29,13 @@
  *   DELETE /api/reservations/:id/members/me          leave (member)
  *   DELETE /api/reservations/:id/members/:userId     remove (owner only)
  * Plus the exact-match lookup used by the invite box:
- *   GET    /api/users/lookup?q=<email|uid>         (login required)
+ *   GET    /api/users/lookup?q=<email|uid>         (a signed-in browser; not an API token)
  *
  * Policy templates (施設の既定規定, see policy-template.ts) — private to
  * the acting ledger, no calendar side effects, so no `mutated()` hook:
  *   PUT    /api/trips/<name>                  {people} how many go (null clears)
  *   GET|POST /api/trips/<name>/members {q,role?}  the trip share (trip-share.ts)
+ *   POST   /api/trips/<name>/members/me       an invitee agrees to show their own too
  *   PATCH|DELETE /api/trips/<name>/members/(me|:userId)
  *   GET    /api/fare-presets                          fares with known rules
  *   GET    /api/policy-templates                       list
@@ -87,6 +88,7 @@ import {
   todoOffInputSchema,
 } from "./todo-off.ts";
 import {
+  acceptTrip,
   findTripShare,
   hasTrip,
   inviteToTrip,
@@ -816,7 +818,7 @@ export async function handleWebApi(
       if (targetLedger === token) {
         for (const m of carried) {
           if (!(await isMember(kv, owner.id, id, m.userId))) {
-            await addMember(kv, owner.id, id, m.userId, ids, m.role);
+            await addMember(kv, owner.id, id, m.userId, ids, m.role, m.trip);
           }
         }
       }
@@ -1167,6 +1169,11 @@ export async function handleWebApi(
         prev = await getReservation(kv, ledger, id);
         if (prev === null) return json({ error: "not found" }, 404);
       }
+      const writer = ledgerOwner ?? owner;
+      // Before it leaves the trip: shares made when they did not carry the trip's mark get it here.
+      if (parsed.data.trip !== undefined && writer !== null) {
+        await shareIfInTrip(kv, writer, prev.trip, ids, false);
+      }
       if (
         parsed.data.fare != null && parsed.data.policy === undefined && prev.policy === "unknown"
       ) {
@@ -1199,7 +1206,6 @@ export async function handleWebApi(
         r = (await logIt(ledger, id, "policy_checked")) ?? r;
       }
       mutated(r.id, ledgerOwner);
-      const writer = ledgerOwner ?? owner;
       if (parsed.data.trip != null && writer !== null) await shareIfInTrip(kv, writer, r.trip, ids);
       return json({
         reservation: r,
@@ -1301,6 +1307,15 @@ async function handleTripMembers(
     });
   }
   if (share === null) return json({ error: "not found" }, 404);
+  if (sub === "me" && req.method === "POST") {
+    const agreed = await acceptTrip(kv, share, user.id, ids);
+    if (agreed === null) return json({ error: "not found" }, 404);
+    return json({
+      ok: true,
+      shared: agreed.shared,
+      share: await tripShareView(kv, agreed.share, user.id),
+    });
+  }
   const isOwner = share.ownerUserId === user.id;
   if (sub === "me" && req.method === "DELETE") {
     if (isOwner) {

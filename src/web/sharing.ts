@@ -40,6 +40,8 @@ export type MemberRole = z.infer<typeof memberRoleSchema>;
 export const membershipSchema = z.object({
   addedAt: z.string(),
   role: memberRoleSchema.default("viewer"),
+  /** The trip (folded name, trips.ts) whose share made this row; null = invited by hand. */
+  trip: z.string().nullable().default(null),
 });
 export type Membership = z.infer<typeof membershipSchema>;
 
@@ -54,6 +56,7 @@ export interface SharedRef {
   ownerUserId: string;
   resvId: string;
   role: MemberRole;
+  trip: string | null;
 }
 
 /** Adds `memberUserId` to a reservation's roster (both index keys). */
@@ -64,8 +67,9 @@ export async function addMember(
   memberUserId: string,
   ids: WebIds,
   role: MemberRole = "viewer",
+  trip: string | null = null,
 ): Promise<void> {
-  const val: Membership = { addedAt: ids.nowIso(), role };
+  const val: Membership = { addedAt: ids.nowIso(), role, trip };
   await kv.atomic()
     .set([MEMBERS, ownerUserId, resvId, memberUserId], val)
     .set([SHARED_IN, memberUserId, ownerUserId, resvId], val)
@@ -133,13 +137,13 @@ export async function listMembers(
   kv: Deno.Kv,
   ownerUserId: string,
   resvId: string,
-): Promise<{ userId: string; role: MemberRole }[]> {
-  const out: { userId: string; role: MemberRole }[] = [];
+): Promise<{ userId: string; role: MemberRole; trip: string | null }[]> {
+  const out: { userId: string; role: MemberRole; trip: string | null }[] = [];
   for await (const e of kv.list({ prefix: [MEMBERS, ownerUserId, resvId] })) {
     const userId = e.key[3];
     const membership = readMembership(e.value);
     if (typeof userId === "string" && membership !== null) {
-      out.push({ userId, role: membership.role });
+      out.push({ userId, role: membership.role, trip: membership.trip });
     }
   }
   return out;
@@ -153,7 +157,7 @@ export async function listSharedIn(kv: Deno.Kv, memberUserId: string): Promise<S
     const resvId = e.key[3];
     const membership = readMembership(e.value);
     if (typeof ownerUserId === "string" && typeof resvId === "string" && membership !== null) {
-      out.push({ ownerUserId, resvId, role: membership.role });
+      out.push({ ownerUserId, resvId, role: membership.role, trip: membership.trip });
     }
   }
   return out;

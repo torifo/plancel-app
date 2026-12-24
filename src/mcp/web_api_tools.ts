@@ -513,7 +513,8 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
       "trip を付けて confirmed: true・booked: false で登録すると toBook に並ぶ（日時は分かる範囲でよく、時刻が未定なら日付だけ）。" +
       "needsCheck は各予約でまだ決まっていない・確かめていないこと（要キャンセルの予約には「キャンセルの連絡が要る」が出る）、trips は旅行ごとの日程と費用" +
       "（confirmedYen＝金額入力済みの確定分、全件未入力なら null。confirmedAmountUnknown＝金額未入力の確定件数、expectedYen＝入力済み金額から見た未確定を含む見込みの最大）。tripShares は旅行ごと共有している相手" +
-      "（share_trip。people の role: owner＝共有した人、editor／viewer）。各予約の log は誰がいつ何をしたか（予約した・" +
+      "（share_trip。people の role: owner＝共有した人、editor／viewer。accepted が false の人は、招待されたがまだ自分の予約を" +
+      "見せていない）。各予約の log は誰がいつ何をしたか（予約した・" +
       "いらなくなった＋理由・提案など）。gone は共有されていた予約のうち持ち主が消したもの（誰が・いつ・理由。60日）",
     inputSchema: listFilterSchema.passthrough(),
   }, async (args: unknown) => {
@@ -1027,23 +1028,29 @@ export function buildWebApiServer(cfg: WebApiConfig): McpServer {
   );
   const shareTripInput = z.object({
     trip: z.string().min(1).max(60).describe("旅行名（予約の trip と同じ名前）"),
-    q: z.string().min(1).describe("相手のメールアドレスまたはユーザーID（完全一致）"),
+    q: z.string().min(1).describe(
+      '相手のメールアドレスまたはユーザーID（完全一致）。招待された旅行で自分の予約も見せるときは "me"',
+    ),
     role: memberRoleSchema.default("viewer").describe(ROLE_DESC),
   });
   server.registerTool(
     "share_trip",
     {
       description:
-        "旅行を丸ごと相手と共有する。その旅行名の予約（これから足すものも）が全部相手の台帳に並び、相手が同じ旅行名で" +
-        "足した予約もこちらに並ぶ。旅行の人数もそろう。予約を1件ずつ share_reservation するより、家族旅行はこちら。" +
-        "応答の shared は今回新しく共有した予約の数",
+        "旅行を丸ごと相手と共有する。その旅行名の予約（これから足すものも）が全部相手の台帳に並ぶ。相手がこの旅行名で" +
+        "入れた予約は、相手が画面の「自分の予約も見せる」を押すとこちらにも並ぶ。旅行の人数もそろう。予約を1件ずつ" +
+        'share_reservation するより、家族旅行はこちら。招待された旅行で q に "me" を入れると、自分の予約も共有している人に' +
+        "見せる（見せるかどうかはユーザーが決めることなので、聞かずに呼ばない）。応答の shared は今回新しく共有した予約の数",
       inputSchema: shareTripInput.passthrough(),
     }, // deno-lint-ignore no-explicit-any
     (args: any) => {
       const parsed = shareTripInput.safeParse(args ?? {});
       if (!parsed.success) return invalidArgs(parsed.error.issues);
       const { trip, ...body } = parsed.data;
-      return callApi(cfg, "POST", `/api/trips/${encodeURIComponent(trip)}/members`, body);
+      const path = `/api/trips/${encodeURIComponent(trip)}/members`;
+      return body.q === "me"
+        ? callApi(cfg, "POST", `${path}/me`)
+        : callApi(cfg, "POST", path, body);
     },
   );
   const tripMemberInput = z.object({

@@ -866,6 +866,7 @@ Deno.test("web-api MCP tools share a whole trip", async () => {
       name: "unshare_trip",
       arguments: { trip: "12月 別府旅行", userId: "me" },
     });
+    await client.callTool({ name: "share_trip", arguments: { trip: "12月 別府旅行", q: "me" } });
 
     const path =
       "https://plancel.test/api/trips/12%E6%9C%88%20%E5%88%A5%E5%BA%9C%E6%97%85%E8%A1%8C";
@@ -877,6 +878,7 @@ Deno.test("web-api MCP tools share a whole trip", async () => {
     assertEquals(calls[1]?.body, { role: "viewer" });
     assertEquals(calls[2]?.method, "DELETE");
     assertEquals(calls[2]?.url, `${path}/members/me`);
+    assertEquals([calls[3]?.method, calls[3]?.url], ["POST", `${path}/members/me`]);
   });
 });
 
