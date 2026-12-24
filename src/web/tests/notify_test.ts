@@ -745,6 +745,16 @@ Deno.test("no mail set up: an unlinked user's notices wait, and go out once they
       notifiedAt: null,
       note: null,
     });
+    // Asked about a booking that is over by the time LINE is linked: nothing left to decide.
+    await putResv(kv, u.ledgerId, "OLD", "free24", "confirmed", NOW - 72 * H);
+    await setSuggestion(kv, u.ledgerId, "OLD", {
+      action: "cancel",
+      byUserId: "ME",
+      byName: "@toriforiumu",
+      at: iso(NOW - 90 * H),
+      notifiedAt: null,
+      note: null,
+    });
     await queueNotice(kv, u.id, "01", "母 さんが「宿」（2026/12/19）をキャンセルしました");
     const pushed: { to: string; text: string }[] = [];
     const deps = withLine({ ...makeDeps(kv, []), send: null }, pushed);
@@ -757,6 +767,7 @@ Deno.test("no mail set up: an unlinked user's notices wait, and go out once they
     await linkLineUser(kv, u.id, "U-mom", ids);
     assertEquals(await sweepAll(), [1, 1, 1]);
     assertEquals(pushed.map((p) => p.to), ["U-mom", "U-mom", "U-mom"]);
+    assertEquals(pushed[2]!.text.includes("svc-R1") && !pushed[2]!.text.includes("svc-OLD"), true);
     assertEquals(await sweepAll(), [0, 0, 0]);
   });
 });

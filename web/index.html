@@ -6854,7 +6854,7 @@
         const x = viewingDemo || !ME || ME.viewOnly
           ? ""
           : `<button class="iconbtn todo-x" data-todo-x="${esc(spec.key)}" aria-label="「${esc(spec.title)}」をどうするか選ぶ"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
-        into.push(html.replace(/^<div class="rail-item/, `<div class="has-x rail-item`).replace(/^(<div[^>]*>)/, `$1${x}`));
+        into.push(html.replace(/^<div class="rail-item/, `<div class="has-x rail-item`).replace(/^<div[^>]*>/, (tag) => tag + x)); // 旅行名の「$$」を置換の記号に読ませない
       };
       // 急ぎの次に並べる札（急ぎの件数には入れない）。
       const asks = [];
@@ -7125,7 +7125,7 @@
       items.sort((x, y) => railRank(x) - railRank(y));
       // スマホでは今日やることが台帳の上に来るので、7枚並ぶと旅行まで2画面分ある。
       // 急ぎは全部、ほかは合わせて3枚まで出し、残りは畳む（1件だけなら畳まない）。
-      const shown = Math.max(3, todo);
+      const shown = Math.max(3 - asks.length, todo); // asks も3枚のうちに数える
       const rest = items.length - shown >= 2 ? items.splice(shown) : [];
       const moreHtml = rest.length
         ? `<details class="rail-off rail-more"${railMoreOpen ? " open" : ""}><summary><span>ほかのやること ${rest.length}件</span><span class="ro-more">見る</span></summary>${

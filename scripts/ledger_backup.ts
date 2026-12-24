@@ -13,8 +13,9 @@
  * deletes that key. It holds the family's addresses and tokens: keep it out of
  * the repository and out of synced folders. Prints counts, never values.
  *
- * shortcut: KV does not list expiries, so sessions and day counters lose
- * theirs in the copy; clear those prefixes when a copy becomes a live database.
+ * shortcut: KV does not list expiries, so sessions, day counters and waiting
+ * notices lose theirs in the copy; clear those prefixes when a copy becomes a
+ * live database.
  */
 import { copyIntoCanary } from "../src/web/release-canary.ts";
 
@@ -36,8 +37,11 @@ const stamp = now.toString().slice(0, 16).replaceAll("-", "").replace("T", "-").
 const path = `${folder}/plancel-${stamp}.kv`;
 if (await Deno.stat(path).then(() => true, () => false)) fail(`${path} already exists`);
 
+// openKv would create a mistyped source, and the copy of nothing would look like a success.
+if (local && !(await Deno.stat(id).then((f) => f.isFile, () => false))) fail(`no KV file at ${id}`);
 const prod = await Deno.openKv(local ? id : `https://api.deno.com/v2/databases/${id}/connect`);
-const file = await Deno.openKv(path);
+const part = `${path}.part`; // a copy that broke off never carries the real name
+const file = await Deno.openKv(part);
 try {
   // 10 at a time: one entry may be 64 KB, and one write may carry 800 KB.
   const mark = { copiedAt: now.toInstant().toString(), source: "production (backup)" };
@@ -47,9 +51,11 @@ try {
     const kind = String(e.key[0]);
     kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
   }
-  console.log(`${copied} entries → ${path}`);
   console.log([...kinds].map(([k, n]) => `  ${k}: ${n}`).join("\n"));
+  console.log(`${copied} entries`);
 } finally {
   prod.close();
   file.close();
 }
+await Deno.rename(part, path);
+console.log(`saved as ${path}`);

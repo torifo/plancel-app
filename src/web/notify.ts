@@ -31,6 +31,7 @@
 import { logger } from "../lib/log.ts";
 import { toInstantOrNull } from "./instant.ts";
 import { mayPushExtra } from "./limits.ts";
+import { isFinished } from "./lifecycle.ts";
 import { freeDeadlineMs, maxLossYen } from "./policy.ts";
 import { listSharedReservations } from "./sharing.ts";
 import { listReservations, setSuggestion, type WebReservation, type WebStatus } from "./store.ts";
@@ -469,7 +470,8 @@ export async function sweepSuggestionNotifications(deps: NotifyDeps): Promise<nu
     try {
       const pending = (await listReservations(deps.kv, user.ledgerId)).filter((r) =>
         r.suggestion !== null && r.suggestion.notifiedAt === null &&
-        (r.status === "candidate" || r.status === "confirmed")
+        (r.status === "candidate" || r.status === "confirmed") &&
+        !isFinished(r, deps.nowMs) // one that waited for a LINE link past the day itself
       );
       if (pending.length === 0 || outOfReach(deps, user)) continue;
       const line = deps.line;
