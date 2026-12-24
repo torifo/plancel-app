@@ -6866,6 +6866,23 @@
           asks,
         );
       }
+      // 招待された旅に入れた自分の予約は、本人が決めるまで相手に見えない。見出しの下の1行では気づきにくいので札でも言う。
+      // 知らない人からの招待もありうるので、ここでは見せず、相手の名前が出る共有の画面へ案内する。
+      for (const ts of viewingDemo || !ME || ME.viewOnly ? [] : tripShares) {
+        const own = active.filter((r) => !r.shared && r.trip && foldTrip(r.trip) === foldTrip(ts.name));
+        if (!own.length || !ts.people.some((p) => p.me && p.accepted === false)) continue;
+        pushTodo(
+          { key: `tripshare:${ts.name}`, kind: "tripshare", title: `「${ts.name}」の自分の予約も見せる`, trip: ts.name },
+          `<div class="rail-item journey"><div class="lb lamp">旅行の共有</div><div class="tt"><b>「${
+            esc(ts.name)
+          }」の自分の予約${own.length}件は、まだ見せていません</b></div><div class="ds">${
+            esc(ts.ownerLabel)
+          }さんの台帳にも並べるには、共有の画面で「自分の予約も見せる」を押します</div><div class="btns"><button class="rowbtn act" data-trip-share="${
+            esc(ts.name)
+          }">共有の画面を開く</button></div></div>`,
+          asks,
+        );
+      }
       // 終わった旅は「旅の軌跡」へ送り出す（オーナー 2026-12-22：Plancel→旅の軌跡は強め、逆は紹介ぐらい）。
       // 終わった次の日から14日、いちばん上に出す。急ぎではないので、急ぎの件数には入れない。
       const journeys = [];
@@ -7937,6 +7954,10 @@
         opts.push({ value: "line", label: "LINE をつなぐ", desc: "「連携と通知」を開きます" });
         later(7);
         hide("もう出さない", "お知らせが届かないままでいいとき。「連携」からいつでもつなげます。");
+      } else if (spec.kind === "tripshare") {
+        opts.push({ value: "tripshare", label: "共有の画面を開く", desc: "「自分の予約も見せる」を押せます" });
+        later(3);
+        hide("このまま見せない", "あとで見せたくなったら、旅行の見出しの「共有中」から見せられます。");
       } else if (spec.kind === "short") {
         if (spec.canAdd) opts.push({ value: "add", label: "予約を足す", desc: "足りない人数分の予約を入れます" });
         if (spec.trip) opts.push({ value: "people", label: "旅行の人数を直す", desc: "人数が変わったとき" });
@@ -7950,6 +7971,7 @@
           const o = opts.find((x) => x.value === value);
           if (value === "journey") return void window.open(spec.href, "_blank", "noopener");
           if (value === "line") return q("#calBtn").onclick();
+          if (value === "tripshare") return openTripShare(spec.trip);
           if (value === "later") return setOff(spec, o.until, note);
           if (value === "hide") return setOff(spec, null, note);
           if (value === "booked") {
