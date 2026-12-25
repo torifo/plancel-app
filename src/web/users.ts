@@ -877,6 +877,7 @@ export async function deleteAccount(
       [TRIP_MEMBER, userId],
       ["gone_in", userId],
       ["todo_off", userId],
+      ["web_notice", userId],
     ]
   ) {
     for await (const e of kv.list({ prefix })) {

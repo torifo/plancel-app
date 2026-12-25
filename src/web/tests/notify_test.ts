@@ -7,7 +7,7 @@ import {
   sweepSuggestionNotifications,
 } from "../notify.ts";
 import { boundaryMs, freeDeadlineMs } from "../policy.ts";
-import { getOrCreateUserByEmail, linkLineUser, updateUser } from "../users.ts";
+import { deleteAccount, getOrCreateUserByEmail, linkLineUser, updateUser } from "../users.ts";
 import { addMember } from "../sharing.ts";
 import { setSuggestion, type WebPolicy, type WebReservation, type WebStatus } from "../store.ts";
 import { makeAuthIds } from "./users_test.ts";
@@ -769,6 +769,19 @@ Deno.test("no mail set up: an unlinked user's notices wait, and go out once they
     assertEquals(pushed.map((p) => p.to), ["U-mom", "U-mom", "U-mom"]);
     assertEquals(pushed[2]!.text.includes("svc-R1") && !pushed[2]!.text.includes("svc-OLD"), true);
     assertEquals(await sweepAll(), [0, 0, 0]);
+  });
+});
+
+// They can wait two weeks for a LINE link, and 退会 says it deletes every record.
+Deno.test("退会 drops the notices still waiting for that person, and nobody else's", async () => {
+  await withKv(async (kv) => {
+    const ids = makeAuthIds();
+    const gone = await getOrCreateUserByEmail(kv, "gone@x.jp", ids);
+    const stays = await getOrCreateUserByEmail(kv, "stays@x.jp", ids);
+    for (const u of [gone, stays]) await queueNotice(kv, u.id, "01", "「宿」をキャンセルしました");
+    await deleteAccount(kv, gone.id, ids);
+    const waiting = await Array.fromAsync(kv.list({ prefix: ["web_notice"] }));
+    assertEquals(waiting.map((e) => e.key[1]), [stays.id]);
   });
 });
 
