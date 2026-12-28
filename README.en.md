@@ -33,7 +33,7 @@ Existing tools manage confirmed bookings. plancel covers the window **while cand
   that the ledger, the LINE summary, the calendar descriptions and the web UI all read. 24h before
   each boundary you get "free if you cancel now / ¥5,400 from tomorrow".
 - 🗓 **One-gesture policy entry** — the web form offers 不明 / いつでも無料 / 前日まで無料 / 期限つき
-  (deadline in days): type the free-cancel deadline as a number of days (5, 10, 14 …) and optionally
+  (deadline in days or hours): type the free-cancel deadline as a number of days (5, 10, 14 …) and optionally
   add 「3日前まで30%」 rows. A table matching a preset is stored under the preset name, so older
   records stay compatible.
 - 🤷 **Register with unknown policies** — minimal insert friction; a daily digest nudges you to fill
@@ -113,8 +113,9 @@ Web-ledger actions use the same functions as the Web API, including atomic plan 
 sibling auto-`to_cancel`, invalid reconfirmation rejection, and calendar sync. The event-sourced
 core ledger remains available to standalone/local LINE and MCP modes.
 
-Bookings can be **shared one at a time or as a whole trip**. Sharing a trip puts every participant's
-bookings for that trip in everyone's ledger, and bookings added later are shared automatically.
+Bookings can be **shared one at a time or as a whole trip**. Sharing a trip puts your
+bookings for that trip in every participant's ledger, and bookings added later are shared
+automatically. An invitee's own bookings appear to the others only after they choose to show them.
 There are two roles, viewer (the default) and editor.
 
 | Action                                                                    | viewer | editor | owner |
