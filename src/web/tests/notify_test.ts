@@ -7,9 +7,24 @@ import {
   sweepSuggestionNotifications,
 } from "../notify.ts";
 import { boundaryMs, freeDeadlineMs } from "../policy.ts";
-import { deleteAccount, getOrCreateUserByEmail, linkLineUser, updateUser } from "../users.ts";
+import { saveTemplate } from "../policy-template.ts";
+import {
+  deleteAccount,
+  getOrCreateUserByEmail,
+  linkLineUser,
+  updateUser,
+  type WebUser,
+} from "../users.ts";
 import { addMember } from "../sharing.ts";
-import { setSuggestion, type WebPolicy, type WebReservation, type WebStatus } from "../store.ts";
+import {
+  confirmReservation,
+  createReservation,
+  setSuggestion,
+  type WebPolicy,
+  type WebReservation,
+  type WebStatus,
+} from "../store.ts";
+import { setTripPeople } from "../trips.ts";
 import { makeAuthIds } from "./users_test.ts";
 
 const H = 3_600_000;
@@ -772,16 +787,41 @@ Deno.test("no mail set up: an unlinked user's notices wait, and go out once they
   });
 });
 
-// They can wait two weeks for a LINE link, and 退会 says it deletes every record.
-Deno.test("退会 drops the notices still waiting for that person, and nobody else's", async () => {
+// 退会 says it deletes every record: what is kept beside the reservations counts too.
+Deno.test("退会 leaves nothing stored for that person, and everybody else's as it was", async () => {
   await withKv(async (kv) => {
     const ids = makeAuthIds();
     const gone = await getOrCreateUserByEmail(kv, "gone@x.jp", ids);
     const stays = await getOrCreateUserByEmail(kv, "stays@x.jp", ids);
-    for (const u of [gone, stays]) await queueNotice(kv, u.id, "01", "「宿」をキャンセルしました");
+    for (const u of [gone, stays]) {
+      for (const ledger of [u.ledgerId, `${u.ledgerId}::demo`]) {
+        const { id } = await createReservation(kv, ledger, {
+          plan: "宿の候補",
+          service: "宿A",
+          startsAt: iso(NOW + 36 * H),
+          endsAt: null,
+          amount: null,
+          location: null,
+          policy: "free24",
+          confirmed: false,
+        }, ids);
+        await confirmReservation(kv, ledger, id, ids);
+        await setTripPeople(kv, ledger, "沖縄", 4, ids.nowIso());
+        await saveTemplate(kv, ledger, "宿A", "free24", ids);
+      }
+      await queueNotice(kv, u.id, "01", "「宿」をキャンセルしました");
+    }
+    await sweepDeadlineNotifications(makeDeps(kv, []));
+    const storedFor = async (u: WebUser) => {
+      const own: unknown[] = [u.id, u.ledgerId, `${u.ledgerId}::demo`];
+      const all = await Array.fromAsync(kv.list({ prefix: [] }));
+      return all.filter((e) => own.includes(e.value) || e.key.some((part) => own.includes(part)))
+        .map((e) => e.key);
+    };
+    const kept = await storedFor(stays);
     await deleteAccount(kv, gone.id, ids);
-    const waiting = await Array.fromAsync(kv.list({ prefix: ["web_notice"] }));
-    assertEquals(waiting.map((e) => e.key[1]), [stays.id]);
+    assertEquals(await storedFor(gone), []);
+    assertEquals(await storedFor(stays), kept);
   });
 });
 

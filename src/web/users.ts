@@ -121,10 +121,9 @@ const RESV_MEMBERS = "resv_members";
 // Trip shares (mirrors trip-share.ts GROUP/MEMBER).
 const TRIP_SHARE = "trip_share";
 const TRIP_MEMBER = "trip_member";
-// Reservation store layout (mirrors store.ts NS/RESV) — kept local so this
-// module stays free of a store.ts import.
+// The ledger's namespace (mirrors store.ts NS) — kept local so this module stays
+// free of a store.ts import.
 const WEB_NS = "web";
-const WEB_RESV = "resv";
 
 export const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 export const MAGIC_TTL_MS = 15 * 60 * 1000;
@@ -828,9 +827,10 @@ export async function deleteAccount(
   const user = await getUser(kv, userId);
   if (user === null) return;
 
-  // 1. reservations in the user's own ledger AND its demo namespace.
+  // 1. the user's own ledger AND its demo namespace, whole: trips, saved policies
+  // and plan guards sit beside the reservations.
   for (const ledger of [user.ledgerId, `${user.ledgerId}::demo`]) {
-    for await (const e of kv.list({ prefix: [WEB_NS, ledger, WEB_RESV] })) {
+    for await (const e of kv.list({ prefix: [WEB_NS, ledger] })) {
       await kv.delete(e.key);
     }
   }
@@ -878,6 +878,7 @@ export async function deleteAccount(
       ["gone_in", userId],
       ["todo_off", userId],
       ["web_notice", userId],
+      ["web_notified", userId],
     ]
   ) {
     for await (const e of kv.list({ prefix })) {
