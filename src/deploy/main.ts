@@ -88,7 +88,7 @@ import {
   MAIL_DAILY_CAP_DEFAULT,
 } from "../web/email-intake.ts";
 import { atTheEdge } from "../web/edge.ts";
-import { loadPwaAssets, servePwaAsset } from "../web/pwa.ts";
+import { fillBaseUrl, loadPwaAssets, servePwaAsset } from "../web/pwa.ts";
 import {
   handleAdminReportsApi,
   handleBeaconApi,
@@ -177,7 +177,10 @@ if (import.meta.main) {
   log.info("webhook configured", { enabled: webhookDeps !== null });
 
   // Web UI served at `/` (read once at startup; the repo file ships with the deploy).
-  const INDEX_HTML = await Deno.readTextFile(new URL("../../web/index.html", import.meta.url));
+  const INDEX_HTML = fillBaseUrl(
+    await Deno.readTextFile(new URL("../../web/index.html", import.meta.url)),
+    baseUrl,
+  );
   const pwaAssets = await loadPwaAssets();
   const htmlHeaders = { "content-type": "text/html; charset=utf-8" };
 

@@ -1,5 +1,5 @@
 import { assertEquals, assertStringIncludes } from "jsr:@std/assert@^1.0.19";
-import { loadPwaAssets, servePwaAsset } from "../pwa.ts";
+import { fillBaseUrl, loadPwaAssets, servePwaAsset } from "../pwa.ts";
 
 Deno.test("PWA manifest has standalone display and installable icons", async () => {
   const assets = await loadPwaAssets();
@@ -51,6 +51,28 @@ Deno.test("PWA icons are served as cacheable PNGs and unknown paths fall through
     html,
     'rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png',
   );
+});
+
+Deno.test("a link to the app shows a picture and says what the app is", async () => {
+  const html = await Deno.readTextFile(new URL("../../../web/index.html", import.meta.url));
+  const meta = (name: string) =>
+    html.match(new RegExp(`<meta (?:name|property)="${name}" content="([^"]*)">`))?.[1];
+  // Crawlers want absolute addresses: fillBaseUrl writes the public one in.
+  assertEquals(meta("og:url"), "__BASE_URL__/");
+  assertEquals(meta("og:image"), "__BASE_URL__/ogp.png");
+  const served = fillBaseUrl(html, "https://app.test");
+  assertStringIncludes(served, '"https://app.test/ogp.png"');
+  assertStringIncludes(served, '<link rel="canonical" href="https://app.test/">');
+  assertEquals(fillBaseUrl(html, undefined).includes("__BASE_URL__"), false);
+
+  const picture = servePwaAsset("/ogp.png", await loadPwaAssets());
+  if (picture === null) throw new Error("picture response missing");
+  assertEquals(picture.headers.get("content-type"), "image/png");
+  const ihdr = new DataView(await picture.arrayBuffer(), 16, 8);
+  assertEquals([ihdr.getUint32(0), ihdr.getUint32(4)], [1200, 630]);
+  assertEquals([meta("og:image:width"), meta("og:image:height")], ["1200", "630"]);
+  assertEquals(meta("twitter:card"), "summary_large_image");
+  assertEquals(meta("og:description"), meta("description"));
 });
 
 Deno.test("web shell exposes install/update controls and registers the service worker", async () => {
