@@ -1,0 +1,26 @@
+name: 不具合の報告
+description: 動かない・おかしいと思ったことを知らせる
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        知らせてくれてありがとうございます。分かる所だけで大丈夫です。
+        ここは誰でも読める場所です。名前・メールアドレス・住所などは書かないでください。
+  - type: textarea
+    id: what
+    attributes:
+      label: 起きたこと
+      placeholder: 「保存」を押したのに、何も残らなかった
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: その前にしたこと
+      placeholder: 開いてすぐ、予定を 2 つ続けて足した
+  - type: input
+    id: device
+    attributes:
+      label: お使いの端末とブラウザ
+      placeholder: Android のスマホ、Chrome
